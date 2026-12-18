@@ -12,8 +12,9 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | Right stick left or right | Turn 30 degrees, then center the stick before turning again |
 | Right controller | Position the grip and aim the barrel |
 | A | Start the first wave or replay it after victory or defeat |
-| Right trigger | Shoot once per press along the barrel |
-| Right secondary button (B on Frame) | Swap Sidewinder and Arc Comet |
+| Right trigger | Fire along the barrel or sweep with Fang. Hold to repeat |
+| B / Y | Select the next / previous weapon |
+| Right stick click | Reload a partially used magazine |
 | X or click the left stick | Open Settings and pause the fight |
 
 Center the sticks and release the buttons after returning from the dashboard.
@@ -26,16 +27,36 @@ the radar and kill count. The top of the radar follows your gaze. Red
 chevrons mark distant targets. They turn gold during a windup. Wounded
 bots show a health bar. The enemy director uses the tracked head pose.
 
-Sidewinder deals 36 base damage. Arc Comet deals 22 and chains to nearby
-enemies. Watch for the lightning between targets. Damage numbers show
-the health actually lost on each hit. Smoke, sparks and knockout bursts
-stay at the impact as you turn, move or swap guns. The right glove and
-gun kick together without moving the camera or changing the shot.
-
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
 flashes at the edge of your vision. Press A after victory or defeat to
-restore health and start another wave at your current position. Shots are
-unlimited. Ammunition and reloading are pending.
+restore health and refill all magazines at your current position.
+
+## Weapons and reloads
+
+You start with Sidewinder. All eight weapons are available at base tier,
+including before you start a wave. Press B to cycle in the order below
+or Y to go back. Each weapon keeps its own rounds when you switch.
+
+| Weapon | Rounds | Attack |
+| --- | ---: | --- |
+| Sidewinder | 12 | Every third round echoes to nearby enemies |
+| Arc Comet | 16 | Lightning chains between targets |
+| Solar Flare | 10 | Explodes and sets nearby enemies on fire |
+| Void Prism | 8 | Pierces and freezes up to two targets |
+| Wildfire | 4 | Ignites enemies in a wide fan |
+| Fang | — | Sweeps nearby enemies on a trigger pull |
+| Breacher-12 | 6 | Heavy impact with a shockwave |
+| Yellowjacket | 24 | Rapid fire |
+
+The panel above the health strip shows your weapon and remaining rounds.
+Its edges turn red at a quarter magazine. Click the right stick to reload
+early or wait for an empty magazine to reload automatically. The cyan bar
+tracks the animation. Weapon changes and firing resume once it finishes.
+The left hand stays tracked throughout. There is no manual magazine grab.
+
+Damage numbers show the health lost on each hit. Smoke, sparks and knockout
+bursts stay at the impact as you turn, move or swap guns. The right glove
+and gun kick together without moving the camera or changing the shot.
 
 ## Audio and haptics
 
@@ -45,8 +66,8 @@ alone. Gunshots, hits and enemy attacks pan as you turn. Walking changes
 from footsteps to splashes in the water. The basin ambience and the rhythm
 and motion parts of the original score loop under the fight.
 
-The trigger hand gives a short kick for Sidewinder, a longer pulse for Arc
-Comet and a light tap on a weapon change. The left hand confirms hits and
+Each weapon has its own firing pulse. The trigger hand also taps on weapon
+changes and at three points in the reload animation. The left hand confirms hits and
 kills. Both hands signal the start of a wave and incoming damage. Only
 tracked hands receive requests. Leaving focus clears pending sounds.
 
@@ -78,8 +99,8 @@ sun and lamp maps, terrain survey and vegetation. The two renderers share
 the particle shapes, strike paths, mist, ground contact shadows and bird
 routes. Both eyes use the same effect positions and animation phase.
 The wrist HUD and damage vignette are specific to VR. Some prop animations
-and surface shading still differ. Later waves, bosses, powers and other
-weapons are outside this preview.
+and surface shading still differ. Later waves, bosses, powers and shop
+upgrades are outside this preview.
 
 ## Run from the repository root
 
@@ -117,8 +138,9 @@ The Windows Vulkan check renders two 960 x 960 views with 64 mm between eyes.
 It moves the head 15 cm to the right and renders again with the same GPU
 resources. The fence edge must move left in both comparisons. Inspect
 `vr/target/debug/{basin,lean}-{0,1}.png` for the latest results.
-The same run checks both guns, a trigger press and tracking loss. Input
-tests compare 90 and 120 Hz walking, snap turns and focus recovery.
+The same run renders all eight weapons and a Breacher reload. Input tests
+cover held fire, reload timing and cues, retained ammunition, 90 and 120 Hz
+walking, snap turns and focus recovery.
 The combat checks cover firing after a turn, incoming damage, defeat and
 restart. Inspect the wave, flight and attack image pairs in the same folder.
 The far fixture checks a drone and its marker 56 metres ahead. Contact
@@ -149,6 +171,7 @@ OpenXR, the compositor, encoding and streaming.
 | Lean right | ![Left eye after leaning](proof/lean-0.png) | ![Right eye after leaning](proof/lean-1.png) |
 | Sidewinder firing | ![Left muzzle](proof/fire-0.png) | ![Right muzzle](proof/fire-1.png) |
 | Arc Comet | ![Left rifle](proof/comet-0.png) | ![Right rifle](proof/comet-1.png) |
+| Breacher reload | ![Left reload](proof/reload-0.png) | ![Right reload](proof/reload-1.png) |
 | Chain hit | ![Left impact](proof/contact-0.png) | ![Right impact](proof/contact-1.png) |
 | First wave | ![Left radar](proof/radar-0.png) | ![Right radar](proof/radar-1.png) |
 | Pool | ![Left reflection](proof/pool-0.png) | ![Right reflection](proof/pool-1.png) |

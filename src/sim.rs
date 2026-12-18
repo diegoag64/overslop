@@ -13,6 +13,8 @@ use exact_game_core::{
 use exact_game_input::{AxisConfig, Bindings, Composite, POINTER_MOTION};
 use std::f32::consts::{PI, TAU};
 
+#[cfg(feature = "vr")]
+pub(crate) mod vr;
 const NEVER: u32 = 999;
 pub(crate) const FALL_IMPACT: u32 = 52;
 pub(crate) const FALL_END: u32 = 156;
@@ -538,9 +540,17 @@ impl State {
                 controls.pressed("reload") && self.reload == 0 && self.ammo < self.capacity();
             return false;
         }
+        self.weapon_tick(
+            !self.shop.block_fire && (controls.pressed("fire") || controls.held("fire")),
+            controls.pressed("reload"),
+            controls.pressed("gloves"),
+            controls.pressed("inspect"),
+        )
+    }
+
+    fn weapon_tick(&mut self, mut fire: bool, reload: bool, gloves: bool, inspect: bool) -> bool {
         let melee = self.weapon as usize == FANG;
-        let mut fire = !self.shop.block_fire && (controls.pressed("fire") || controls.held("fire"));
-        let mut reload = controls.pressed("reload") && self.ammo < self.capacity();
+        let mut reload = reload && self.ammo < self.capacity();
         if self.recovery == 0 && self.queued_reload {
             reload = self.ammo < self.capacity();
             self.queued_reload = false;
@@ -606,12 +616,12 @@ impl State {
             return false;
         }
         self.gloves = match self.gloves {
-            0 if self.inspect == 0 && controls.pressed("gloves") => 1,
+            0 if self.inspect == 0 && gloves => 1,
             0 | 156 => 0,
             frame => frame + 1,
         };
         self.inspect = match self.inspect {
-            0 if self.gloves == 0 && controls.pressed("inspect") => 1,
+            0 if self.gloves == 0 && inspect => 1,
             0 | 144 => 0,
             frame => frame + 1,
         };

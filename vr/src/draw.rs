@@ -147,7 +147,7 @@ impl Scene {
         let [x, y, z, yaw] = origin;
         let (s, c) = yaw.sin_cos();
         let matrices = eyes.each_ref().map(|eye| eye.matrix());
-        let first = self.draws.len() - 5 - rogue_shooter_exact::vr::DYNAMIC.len();
+        let first = self.draws.len() - HELD - rogue_shooter_exact::vr::DYNAMIC.len();
         rogue_shooter_exact::vr::dynamic_instances(
             body,
             quality,
@@ -517,15 +517,11 @@ pub fn frame(
             .flatten()
             .flat_map(f32::to_le_bytes),
     );
-    let kick = view.gun[0][3];
-    let frame = if kick > 0. {
-        1 + ((1. - kick) * 6.) as usize
-    } else {
-        0
-    };
+    let gun = &combat.0.arsenal;
     bytes.extend_from_slice(rogue_shooter_exact::vr::vr_grip(
-        view.weapon.unwrap_or(0),
-        frame,
+        gun.id(),
+        gun.flash(),
+        gun.reload(),
     ));
     debug_assert_eq!(bytes.len() as u32 - offset, length);
     commands.push(WriteBuffer {
@@ -556,7 +552,7 @@ pub fn frame(
         SetVertexBuffer(0, h(0), 0, vertex_bytes),
         SetIndexBuffer(h(2), IndexFormat::Uint32, 0, index_bytes),
     ]);
-    let weapons = scene.draws.len() - 5;
+    let weapons = scene.draws.len() - HELD;
     let draw = |cmd: &mut Vec<Command>, mesh: usize, buffer: u32, start: u32, count: u32| {
         let indices = &scene.draws[mesh].0;
         cmd.push(SetVertexBuffer(
@@ -578,12 +574,12 @@ pub fn frame(
     let held = |i| {
         !menu.open
             && match i {
-                0 | 1 => view.weapon == Some(i),
-                2 | 3 => view.weapon.is_some(),
+                0..=7 => view.weapon == Some(i),
+                8 | 9 => view.weapon.is_some(),
                 _ => view.left.is_some(),
             }
     };
-    for i in 0..5 {
+    for i in 0..HELD {
         if held(i) {
             single(&mut commands, weapons + i);
         }
@@ -652,3 +648,4 @@ pub fn frame(
     });
     Frame { commands, bytes }
 }
+const HELD: usize = 8 + 3; // arsenal, health strip and both hands

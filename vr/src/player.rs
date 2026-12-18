@@ -17,8 +17,8 @@ pub struct Player {
     walk_ready: bool,
     fire_ready: bool,
     swap_ready: bool,
-    weapon: usize,
-    flash_until: i64,
+    reload_ready: bool,
+    prev_ready: bool,
 }
 pub struct View {
     pub origin: [f32; 4],
@@ -55,7 +55,8 @@ impl Player {
         self.walk_ready = false;
         self.fire_ready = false;
         self.swap_ready = false;
-        self.flash_until = 0;
+        self.reload_ready = false;
+        self.prev_ready = false;
     }
     pub fn update(&mut self, input: &XrInput, focused: bool, epoch: u64, now: i64) -> View {
         self.feedback.clear();
@@ -109,35 +110,46 @@ impl Player {
             }
             let swap = right.down(XrButton::Secondary);
             let fire = right.down(XrButton::Trigger);
-            if self.swap_ready && swap {
-                self.weapon ^= 1;
-                self.feedback.play(
-                    if self.weapon == 1 {
-                        "arc-ready"
-                    } else {
-                        "sidewinder-ready"
-                    },
-                    None,
-                    0.68,
-                    1.,
-                );
-                self.feedback.pulse(1, 0.30, 24);
-                self.flash_until = 0;
-            } else if self.fire_ready && fire {
-                self.flash_until = now + 85_000_000;
-                shoot = true;
+            let back = left.active && left.tracked && left.down(XrButton::Secondary);
+            let reload = right.down(XrButton::Stick);
+            let next = self.swap_ready && swap;
+            let prev = self.prev_ready && back;
+            if next != prev {
+                const ORDER: [usize; 8] = [4, 1, 2, 3, 5, 6, 7, 0];
+                let index = ORDER
+                    .iter()
+                    .position(|&id| id == self.combat.arsenal.id())
+                    .unwrap();
+                let id = ORDER[(index + if next { 1 } else { 7 }) % 8];
+                if self.combat.arsenal.select(id) {
+                    self.combat.cancel();
+                    self.fire_ready = false;
+                    let cue = rogue_shooter_exact::audio::RELOADS[id]
+                        .last()
+                        .copied()
+                        .unwrap_or("sleeve");
+                    self.feedback.play(cue, None, 0.68, 1.);
+                    self.feedback.pulse(1, 0.30, 24);
+                }
             }
+            if self.reload_ready && reload {
+                self.combat.pending_reload = true;
+            }
+            self.reload_ready = !reload;
+            self.prev_ready = left.active && left.tracked && !back;
             self.swap_ready = !swap;
-            self.fire_ready = !fire;
+            self.fire_ready |= !fire;
+            shoot = self.fire_ready && fire;
         } else {
             self.combat.cancel();
             self.start_ready = false;
             self.turn_ready = false;
             self.fire_ready = false;
             self.swap_ready = false;
-            self.flash_until = 0;
+            self.reload_ready = false;
+            self.prev_ready = false;
         }
-        let view = self.view(anchor, right, tracked, now);
+        let view = self.view(anchor, right, tracked);
         if shoot {
             self.combat.aim(&view);
         }
@@ -171,6 +183,9 @@ impl Player {
                 ];
                 self.combat
                     .step_in_view(&self.body, head, look, &mut self.feedback);
+                if shoot && self.remainder >= 1_000_000_000 {
+                    self.combat.aim(&view);
+                }
                 if !walking || (self.combat.started && self.combat.health == 0) {
                     self.body.vx = 0.;
                     self.body.vy = 0.;
@@ -199,7 +214,7 @@ impl Player {
             self.body.vy = 0.;
             self.remainder = 0;
         }
-        let mut view = self.view(anchor, right, tracked, now);
+        let mut view = self.view(anchor, right, tracked);
         if active && left.active && left.tracked {
             view.left = Some(
                 [
@@ -223,29 +238,24 @@ impl Player {
             self.yaw,
         ]
     }
-    fn view(
-        &self,
-        anchor: [f32; 3],
-        right: host::input::XrController,
-        tracked: bool,
-        now: i64,
-    ) -> View {
+    fn view(&self, anchor: [f32; 3], right: host::input::XrController, tracked: bool) -> View {
         let origin = self.origin(anchor);
         let grip = right.grip.position;
         let mut gun = [right.aim.right(), right.aim.forward(), right.aim.up(), grip]
             .map(|v| [v.x, v.y, v.z, 0.]);
-        gun[3][3] = self.weapon as f32;
-        let kick = if tracked && self.flash_until != 0 {
-            (self.flash_until.saturating_sub(now) as f32 / 85_000_000.).clamp(0., 1.)
+        let arsenal = &self.combat.arsenal;
+        gun[3][3] = arsenal.id() as f32;
+        gun[0][3] = if tracked && arsenal.reload() == 0 {
+            (1. - arsenal.flash() as f32 / if arsenal.id() == 6 { 18. } else { 5.1 }).max(0.)
         } else {
             0.
         };
-        gun[0][3] = kick;
+        gun[1][3] = arsenal.reload() as f32 / 104.;
         View {
             origin,
             gun,
             left: None,
-            weapon: tracked.then_some(self.weapon),
+            weapon: tracked.then_some(arsenal.id()),
         }
     }
 }
@@ -283,6 +293,104 @@ mod tests {
         assert_eq!(walk(90), walk(120));
     }
 
+    #[test]
+    fn every_weapon_cycles_once_and_manual_reload_starts_on_right_click() {
+        let mut player = Player::default();
+        let mut input = hands();
+        let mut now = 0;
+        let mut frame = |button: Option<XrButton>| {
+            input.hands[1].buttons = button.map_or(0, |b| b.bit());
+            now += 16_666_667;
+            player.update(&input, true, 1, now).weapon
+        };
+        assert_eq!(frame(None), Some(4));
+        for id in [1, 2, 3, 5, 6, 7, 0, 4] {
+            assert_eq!(frame(Some(XrButton::Secondary)), Some(id));
+            assert_eq!(frame(Some(XrButton::Secondary)), Some(id));
+            frame(None);
+        }
+        frame(Some(XrButton::Trigger));
+        frame(None);
+        frame(Some(XrButton::Stick));
+        assert!(player
+            .feedback
+            .sounds
+            .iter()
+            .any(|s| s.name == "sidewinder-out"));
+    }
+    #[test]
+    fn held_trigger_reloads_every_magazine_at_the_authored_rate() {
+        use rogue_shooter_exact::{arsenal::STOCK, audio::RELOADS};
+        for (id, capacity) in STOCK.into_iter().enumerate() {
+            let mut player = Player::default();
+            player.combat.arsenal.select(id);
+            let mut input = hands();
+            player.update(&input, true, 1, 0);
+            input.hands[1].buttons = XrButton::Trigger.bit();
+            let period = [7, 6, 15, 25, 13, 23, 18, 32][id];
+            let duration = [104, 92, 115, 108, 66, 83, 0, 126][id];
+            let next = capacity.max(3) * period + 1;
+            let mut cues = Vec::new();
+            let mut shots = Vec::new();
+            for tick in 1..=next + duration {
+                player.update(&input, true, 1, i64::from(tick) * 16_666_667);
+                let gun = &player.combat.arsenal;
+                if gun.flash() == 0 {
+                    shots.push(tick);
+                }
+                if tick >= next && tick < next + duration {
+                    assert!(gun.reload() > 0);
+                    assert_eq!(gun.ammo(), if gun.reload() >= 72 { capacity } else { 0 });
+                    for sound in &player.feedback.sounds {
+                        cues.push(sound.name);
+                        assert!(player.feedback.pulses[1].is_some());
+                    }
+                } else {
+                    assert_eq!(gun.reload(), 0);
+                }
+            }
+            assert_eq!(cues, RELOADS[id]);
+            assert_eq!(shots.pop(), Some(next + duration));
+            assert_eq!(
+                shots,
+                (0..capacity.max(3))
+                    .map(|i| i * period + 1)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(player.combat.arsenal.ammo(), capacity.saturating_sub(1));
+        }
+    }
+    #[test]
+    fn reverse_cycle_preserves_stock_and_reload_freezes_on_focus_loss() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.update(&input, true, 1, 0);
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        p.update(&input, true, 1, 17_000_000);
+        input.hands[1].buttons = 0;
+        input.hands[0].buttons = XrButton::Secondary.bit();
+        assert_eq!(p.update(&input, true, 1, 34_000_000).weapon, Some(0));
+        input.hands[0].buttons = 0;
+        input.hands[1].buttons = XrButton::Secondary.bit();
+        assert_eq!(p.update(&input, true, 1, 51_000_000).weapon, Some(4));
+        assert_eq!(p.combat.arsenal.ammo(), 11);
+        input.hands[1].buttons = XrButton::Stick.bit();
+        p.update(&input, true, 1, 68_000_000);
+        let mark = p.combat.arsenal.reload();
+        assert_eq!(mark, 1);
+        input.hands[1].buttons = XrButton::Secondary.bit();
+        assert_eq!(p.update(&input, true, 1, 85_000_000).weapon, Some(4));
+        let paused = p.combat.arsenal.reload();
+        p.update(&input, false, 2, 102_000_000);
+        p.update(&input, true, 3, 8_000_000_000);
+        assert_eq!(p.combat.arsenal.reload(), paused);
+        input.hands[1].buttons = 0;
+        for i in 1..=70 {
+            p.update(&input, true, 3, 8_000_000_000 + i * 17_000_000);
+        }
+        assert_eq!(p.combat.arsenal.ammo(), 12);
+        assert_eq!(p.combat.arsenal.reload(), 0);
+    }
     #[test]
     fn snap_once_around_leaning_head() {
         let mut player = Player::default();
@@ -368,9 +476,11 @@ mod combat_tests {
         assert_eq!(p.combat.horde.bots[0].hp, 24);
         assert!(p.feedback.sounds.is_empty() && p.feedback.pulses[1].is_none());
         input.hands[1].buttons = 0;
-        p.update(&input, true, 1, 85_000_000);
+        for i in 5..=16 {
+            p.update(&input, true, 1, i * 17_000_000);
+        }
         input.hands[1].buttons = XrButton::Trigger.bit();
-        p.update(&input, true, 1, 102_000_000);
+        p.update(&input, true, 1, 17 * 17_000_000);
         assert_eq!(p.combat.horde.remaining(), 0);
         for name in ["break", "win"] {
             assert!(p.feedback.sounds.iter().any(|s| s.name == name));
@@ -401,6 +511,36 @@ mod combat_tests {
         );
         assert!(p.feedback.sounds.iter().any(|s| s.name == "arc"));
         assert_eq!(p.feedback.pulses[1].unwrap().ms, 64);
+    }
+    #[test]
+    fn controller_attacks_resolve_sweeps_blasts_and_piercing() {
+        for (id, primary, secondary) in [
+            (0, 20, 0),
+            (2, 48, 24),
+            (3, 85, 63),
+            (5, 78, 78),
+            (6, 95, 95),
+            (7, 108, 36),
+        ] {
+            let (mut p, mut input) = setup();
+            p.combat.arsenal.select(id);
+            p.combat.horde = Default::default();
+            for (index, b) in p.combat.horde.bots[..2].iter_mut().enumerate() {
+                b.hp = 200;
+                b.max_hp = 200;
+                b.kind = 2;
+                b.x = if index == 1 && id != 3 { 0.65 } else { 0. };
+                b.y = if index == 1 && id == 3 { 5. } else { 3. };
+                b.z = p.body.eye() + 0.1 - b.height() / 2.;
+            }
+            input.hands[1].buttons = XrButton::Trigger.bit();
+            p.update(&input, true, 1, 51_000_000);
+            let bots = &p.combat.horde.bots;
+            assert_eq!(200 - bots[0].hp, primary, "primary {id}");
+            assert_eq!(200 - bots[1].hp, secondary, "secondary {id}");
+            assert_eq!(bots[0].burn > 0, matches!(id, 2 | 5));
+            assert!(p.feedback.pulses.iter().all(Option::is_some));
+        }
     }
     #[test]
     fn focus_loss_cancels_pending_shot_and_freezes_wave() {

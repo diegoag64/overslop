@@ -71,11 +71,18 @@ struct Paint {
         let a=view.rig[j];let b=view.rig[j+1u];let c=view.rig[j+2u];
         let bone=transpose(mat3x3f(a.xyz,b.xyz,c.xyz));
         let kick=select(view.gun[0].w*smoothstep(-.05,.29,1.-view.gun[0].w),0.,left);
-        let angle=kick*kick*select(.094,.054,view.gun[3].w>.5);
+        let id=u32(view.gun[3].w);
+        let recoil=array<f32,8>(.069,.054,.082,.058,.094,.127,0.,.161);
+        let reload=sin(view.gun[1].w*3.141593);
+        let cut=select(0.,sin(view.gun[0].w*3.141593),id==6u);
+        let angle=kick*kick*recoil[id]+.23*reload-.94*cut;
         let lift=mat3x3f(vec3f(1.,0.,0.),vec3f(0.,cos(angle),sin(angle)),vec3f(0.,-sin(angle),cos(angle)));
         let p=(bone*point+vec3f(a.w,b.w,c.w))*.01+select(vec3f(0.),bone*edge*select(.0013,.00075,glove),ink);
-        var pos=view.gun[3].xyz+axes*(lift*p+vec3f(0.,.01-.023*kick,.095));
-        var normal=axes*lift*bone*unpack4x8snorm(face).xyz;
+        let tilt=.34*reload+cut*(view.gun[0].w-.5)*3.;
+        let roll=mat3x3f(vec3f(cos(tilt),0.,-sin(tilt)),vec3f(0.,1.,0.),vec3f(sin(tilt),0.,cos(tilt)));
+        let held=axes*roll*lift;
+        var pos=view.gun[3].xyz+held*(p+vec3f(0.,.01-.023*kick,.095));
+        var normal=held*bone*unpack4x8snorm(face).xyz;
         if left {
             let hand=mat3x3f(view.offhand[0].xyz,view.offhand[1].xyz,view.offhand[2].xyz);
             pos=view.offhand[3].xyz+hand*p;
@@ -383,8 +390,9 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
         }
         if model==200. {
             let flash=view.gun[0].w;
-            let tip=select(.17,.44,view.gun[3].w>.5);
-            rgb+=elementTint(select(4.,1.,view.gun[3].w>.5))*flash*flash*.53*smoothstep(tip-.23,tip,p.local.y);
+            let tips=array<f32,8>(.25,.44,.44,.55,.17,.32,.01,.41);
+            let tip=tips[u32(view.gun[3].w)];
+            rgb+=elementTint(view.gun[3].w)*flash*flash*.53*smoothstep(tip-.23,tip,p.local.y);
         }
         if p.surface.y== -100. && view.head[3].w>.5 {
             let edges=p.local/clamp(fwidth(p.local),vec3f(.0001),vec3f(.154));

@@ -35,6 +35,13 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "far",
         "clear",
         "down",
+        "yellowjacket",
+        "solar",
+        "void",
+        "wildfire",
+        "fang",
+        "breacher",
+        "reload",
     ]
     .into_iter()
     .enumerate()
@@ -53,6 +60,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 if label == "range" {
                     basin.player.combat = Default::default();
                     basin.player.combat.start(&basin.player.body);
+                    basin.player.combat.arsenal.select(1);
                     basin.player.combat.horde = Default::default();
                     for (i, b) in basin.player.combat.horde.bots[..2].iter_mut().enumerate() {
                         b.kind = 0;
@@ -193,6 +201,42 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label == "down" {
             basin.player.combat.health = 0;
         }
+        let extra = match label {
+            "yellowjacket" => Some(0),
+            "solar" => Some(2),
+            "void" => Some(3),
+            "wildfire" => Some(5),
+            "fang" => Some(6),
+            "breacher" => Some(7),
+            _ => None,
+        };
+        if extra.is_some() || label == "reload" {
+            let right = &mut pair.input.hands[1];
+            right.tracked = true;
+            right.grip.position.x = 0.155;
+            right.grip.position.y = -0.19;
+            right.grip.position.z = -0.50;
+            if let Some(id) = extra {
+                basin.player.combat = Default::default();
+                basin.player.combat.arsenal.select(id);
+                if matches!(id, 2 | 3 | 5 | 6 | 7) {
+                    right.buttons = host::input::XrButton::Trigger.bit();
+                }
+            } else {
+                // Continue the Breacher shot through its actual reload sequence.
+                let combat = &mut basin.player.combat;
+                if combat.arsenal.ammo() != 5 {
+                    return Err("missed Breacher shot; fix: check trigger input".into());
+                }
+                combat.pending_reload = true;
+                for _ in 0..58 {
+                    combat.step(&basin.player.body);
+                }
+                if combat.arsenal.reload() == 0 {
+                    return Err("missing reload; fix: advance the reload clock".into());
+                }
+            }
+        }
         if label == "animated" {
             basin.inspection_time = 1.5;
         }
@@ -261,7 +305,9 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
-        if !label.starts_with("pool")
+        if extra.is_none()
+            && label != "reload"
+            && !label.starts_with("pool")
             && !matches!(
                 label,
                 "flight"

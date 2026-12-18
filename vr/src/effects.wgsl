@@ -78,6 +78,18 @@
         offset=vec2f(0.,.098)+(q*vec2f(24.,27.)+vec2f(size.y,0.))*.00045;
         let cell=vec2f(size.x%16.,floor(size.x/16.));
         uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
+    }else if kind==315. || kind==316. {
+        // Gripped display, in metres. Keep it level during the reload tilt.
+        offset=q*vec2f(.060,.028);
+        if kind==316. {
+            let amount=size.z>.5;
+            offset=vec2f(0.,select(.012,-.009,amount))+(q*vec2f(24.,27.)+vec2f(size.y,0.))*select(.00033,.00052,amount);
+            let cell=vec2f(size.x%16.,floor(size.x/16.));
+            uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
+        }
+        let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
+        let panel=view.gun[3].xyz+axes*vec3f(offset.x-.098,-.051,offset.y+.044);
+        return Paint(view.clip*vec4f(panel,1.),attr,panel,vec2f(kind,at.w),data,uv,at.xyz);
     }else if kind>=309. {
         // Keep the restart prompt binocular and at a stable reading distance.
         pos=head+forward*1.75+up*.28;
@@ -167,11 +179,20 @@ fn radar(q:vec2f)->vec4f{
         c=vec4f(shade,(1.-u)*.33*smoothstep(0.,3.,t));
     }else if kind==303. {
         c=vec4f(strikePaint(q,round(p.color.y),round(p.color.z),t),1.);
-    }else if kind==304. || kind==310. || kind==314. {
+    }else if kind==304. || kind==310. || kind==314. || kind==316. {
         let mask=textureSampleLevel(letters,linear_sampler,q,0.).r;
         let width=clamp(fwidth(mask)*.55,.027,.14);
         let fill=smoothstep(.48-width,.48+width,mask);
         c=vec4f(mix(ink,select(gold,vec3f(1.),p.color.z>.5),fill),smoothstep(.29-width,.29+width,mask));
+    }else if kind==315.{
+        let side=abs(q.x-.028*q.y);
+        if side>.983 {discard;}
+        let accent=select(gold,vec3f(1.,.16,.09),t>.5);
+        var plateColor=select(ink,accent,side>.929);
+        if q.y< -.82 && view.gun[1].w>0. && q.x<view.gun[1].w*2.-1.{
+            plateColor=vec3f(.17,.96,.85);
+        }
+        c=vec4f(plateColor,.965);
     }else if kind==305.{
         c=radar(q);
     }else if kind==313.{

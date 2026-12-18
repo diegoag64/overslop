@@ -2,6 +2,8 @@
 
 mod arsenal;
 mod cues;
+#[cfg(feature = "vr")]
+pub use cues::RELOADS;
 mod score;
 
 use cues::{AMBIENT, CUES, HIT, SHOT};

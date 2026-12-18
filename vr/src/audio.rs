@@ -416,8 +416,13 @@ mod tests {
             for name in [
                 "sidewinder",
                 "arc",
-                "arc-ready",
-                "sidewinder-ready",
+                "shot",
+                "solar",
+                "void",
+                "wildfire",
+                "fang",
+                "breacher",
+                "sleeve",
                 "step",
                 "land",
                 "splash",
@@ -429,7 +434,14 @@ mod tests {
                 "win",
                 "hit",
                 "break",
-            ] {
+            ]
+            .into_iter()
+            .chain(
+                rogue_shooter_exact::audio::RELOADS
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            ) {
                 let mut mixer = Mixer::new(test_bank(), rate);
                 let mut bus = Inbox::default();
                 bus.publish(Some(scene()), &[shot(name)]);

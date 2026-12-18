@@ -3,6 +3,7 @@ use super::*;
 pub use crate::grapple::vr_grip;
 pub use crate::render::prints::atmosphere;
 pub use crate::render::{enemy_palette, gloves};
+pub use crate::sim::vr::{Arsenal, Trace};
 use crate::world;
 
 /// Same linear masks, depth survey and contact atlas as the window and web.
@@ -111,10 +112,6 @@ pub fn splash(start: [f32; 3], dir: [f32; 3], stop: [f32; 3]) -> Option<[f32; 3]
         .max_by(|a, b| a[2].total_cmp(&b[2]))
 }
 
-pub fn wall(at: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
-    crate::arsenal::wall(at, dir)
-}
-
 /// Use the same warning window and cooldown as the flatscreen game.
 pub fn incoming(
     horde: &mut crate::enemies::Horde,
@@ -190,17 +187,18 @@ pub fn enemies() -> impl Iterator<Item = Mesh> {
 /// Walking radius covered by the static VR scene, in metres.
 pub const RANGE: f32 = 35.;
 
-/// Sidewinder and Arc Comet in their authored +Y-forward rest pose.
+/// Match the simulation slots. The starter has its own rig archive.
 pub fn weapons() -> impl Iterator<Item = Mesh> {
-    [3, 0].into_iter().map(|index| {
-        let model = archive::loadouts().nth(index).unwrap();
-        let (vertices, indices) = model_data(&model.points(), &model.faces(), index, true);
-        Mesh {
-            vertices,
-            indices,
-            instances: vec![[0., 0., 0., 0., 1., 1., 1., -2., 0., 0., 0.]],
-        }
-    })
+    std::iter::once(crate::render::starter()).chain(archive::loadouts().enumerate().map(
+        |(index, model)| {
+            let (vertices, indices) = model_data(&model.points(), &model.faces(), index, true);
+            Mesh {
+                vertices,
+                indices,
+                instances: vec![[0., 0., 0., 0., 1., 1., 1., -2., 0., 0., 0.]],
+            }
+        },
+    ))
 }
 
 /// Packed position, signed normal, RGB paint and hull (road survey on terrain).

@@ -14,6 +14,8 @@ pub struct Combat {
     tick: u32,
     hurt: u32,
     confirm: u32,
+    pub arsenal: vr::Arsenal,
+    pub pending_reload: bool,
     pending: Option<Shot>,
     pub effects: super::effects::Effects,
 }
@@ -27,7 +29,6 @@ struct Shot {
     muzzle: [f32; 3],
     grip: [f32; 3],
     dir: [f32; 3],
-    arc: bool,
 }
 
 impl Combat {
@@ -38,15 +39,19 @@ impl Combat {
         if self.active() {
             return;
         }
+        let id = self.arsenal.id();
         *self = Self {
             health: 100,
             started: true,
             ..Default::default()
         };
+        self.arsenal.select(id);
         self.horde.spawn(1, [body.x, body.y, body.z], 1);
     }
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.pending_reload = false;
+        self.arsenal.stop_flash();
     }
     pub fn aim(&mut self, v: &View) {
         let [x, y, z, yaw] = v.origin;
@@ -56,16 +61,19 @@ impl Combat {
         let grip = [x + pos[0], y + pos[1], z + pos[2]];
         let dir = rotate(v.gun[1]);
         let up = rotate(v.gun[2]);
-        let arc = v.weapon == Some(1);
-        // World-space bore at the trigger edge, before cosmetic recoil.
-        let (reach, rise) = if arc { (0.45, 0.099) } else { (0.18, 0.102) };
+        // Barrel offsets from the baked rigs, measured from the grip.
+        let (reach, rise) = [
+            (0.26, 0.095),
+            (0.45, 0.099),
+            (0.45, 0.0983),
+            (0.56, 0.095),
+            (0.18, 0.1004),
+            (0.33, 0.105),
+            (0., 0.),
+            (0.42, 0.097),
+        ][self.arsenal.id()];
         let muzzle = std::array::from_fn(|i| grip[i] + reach * dir[i] + rise * up[i]);
-        self.pending = Some(Shot {
-            grip,
-            muzzle,
-            dir,
-            arc,
-        });
+        self.pending = Some(Shot { grip, muzzle, dir });
     }
     pub fn step(&mut self, body: &Motion) {
         self.step_in_view(
@@ -85,54 +93,86 @@ impl Combat {
         self.hurt = self.hurt.saturating_sub(1);
         self.confirm = self.confirm.saturating_sub(1);
         self.effects.advance();
-        if let Some(shot) = self.pending.take() {
-            let (cue, strength, ms) = if shot.arc {
-                ("arc", 0.51, 64)
-            } else {
-                ("sidewinder", 0.76, 36)
-            };
+        if self.started && self.health == 0 {
+            self.cancel();
+            return;
+        }
+        let shot = self.pending.take();
+        let id = self.arsenal.id();
+        let old = self.arsenal.reload();
+        let fired = self
+            .arsenal
+            .tick(shot.is_some(), std::mem::take(&mut self.pending_reload));
+        let new = self.arsenal.reload();
+        for (mark, &cue) in [1, 49, 81]
+            .into_iter()
+            .zip(rogue_shooter_exact::audio::RELOADS[id])
+        {
+            if old < mark && new >= mark {
+                feedback.play(cue, None, 0.78, 1.);
+                feedback.pulse(1, if mark == 49 { 0.37 } else { 0.21 }, 25);
+            }
+        }
+        let fighting = self.active();
+        if let Some(shot) = shot.filter(|_| fired) {
+            let (cue, strength, ms) = [
+                ("shot", 0.46, 31),
+                ("arc", 0.51, 64),
+                ("solar", 0.68, 60),
+                ("void", 0.58, 74),
+                ("sidewinder", 0.76, 36),
+                ("wildfire", 0.81, 73),
+                ("fang", 0.32, 35),
+                ("breacher", 0.95, 93),
+            ][id];
             feedback.play(cue, Some(shot.muzzle), 0.92, 1.);
             feedback.pulse(1, strength, ms);
-            let (damage, element) = if shot.arc { (22, 3) } else { (36, 0) };
             if world::clear(eye, shot.grip) && world::clear(shot.grip, shot.muzzle) {
                 let before = self.horde.bots;
-                let hit = if self.active() {
-                    self.horde.shoot(shot.muzzle, shot.dir, damage, element)
-                } else {
-                    None
-                };
-                if let Some(h) = &hit {
+                let trace = self
+                    .arsenal
+                    .resolve(&mut self.horde, *body, shot.muzzle, shot.dir);
+                let mut damaged = before
+                    .iter()
+                    .zip(&self.horde.bots)
+                    .filter(|(a, b)| a.hp > b.hp);
+                if let Some((bot, after)) = damaged.next() {
                     self.confirm = 7;
-                    feedback.play("hit", Some(h.pos), 0.78, 1.);
-                    if h.kills > 0 {
-                        feedback.play("break", Some(h.pos), 0.72, 1.);
+                    let pos = trace
+                        .impacts
+                        .first()
+                        .map(|&(_, p)| p)
+                        .unwrap_or_else(|| bot.center());
+                    feedback.play("hit", Some(pos), 0.78, 1.);
+                    if after.hp == 0 || damaged.any(|(_, b)| b.hp == 0) {
+                        feedback.play("break", Some(pos), 0.72, 1.);
                         feedback.pulse(0, 0.39, 46);
-                        if self.horde.remaining() == 0 {
-                            feedback.play("win", None, 0.78, 1.);
-                            feedback.pulse(0, 0.58, 120);
-                        }
                     } else {
                         feedback.pulse(0, 0.17, 18);
                     }
                 }
-                let splash = self.effects.shot(
-                    shot.muzzle,
-                    shot.dir,
-                    shot.arc,
-                    hit,
-                    &before,
-                    &self.horde.bots,
-                );
-                if let Some(pos) = splash {
+                if let Some(pos) =
+                    self.effects
+                        .shot(shot.muzzle, shot.dir, id, trace, &before, &self.horde.bots)
+                {
                     feedback.play("splash", Some(pos), 0.52, 1.35);
                 }
             }
         }
-        if !self.active() {
+        if !fighting {
             return;
         }
         self.tick = self.tick.wrapping_add(1);
-        let damage = vr::tick_in_view(&mut self.horde, body, self.tick, eye, forward);
+        let damage = if self.active() {
+            vr::tick_in_view(&mut self.horde, body, self.tick, eye, forward)
+        } else {
+            0
+        };
+        if self.horde.remaining() == 0 {
+            feedback.play("win", None, 0.78, 1.);
+            feedback.pulse(0, 0.58, 120);
+            return;
+        }
         if let Some(bot) = self
             .horde
             .bots

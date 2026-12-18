@@ -5,7 +5,7 @@ mod cast;
 #[cfg(feature="vr")]
 pub use cast::enemy_palette;
 #[cfg(feature = "vr")]
-pub use rig::gloves;
+pub use rig::{gloves, starter};
 mod contact;
 mod coop_camera;
 mod courier;

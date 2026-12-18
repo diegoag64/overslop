@@ -5,7 +5,8 @@ use super::{
     player::View,
 };
 use rogue_shooter_exact::{
-    enemies::{Bot, Hit},
+    arsenal::{FANG, NAMES, STOCK},
+    enemies::Bot,
     vr,
 };
 type Point = [f32; 3];
@@ -20,6 +21,7 @@ struct Shot {
     dir: Point,
     age: u8,
     element: f32,
+    blast: Option<(Point, u32)>,
     chain: [Option<Point>; 3],
     contacts: Vec<Contact>,
 }
@@ -39,51 +41,58 @@ impl Effects {
         &mut self,
         start: Point,
         dir: Point,
-        arc: bool,
-        hit: Option<Hit>,
+        id: usize,
+        trace: vr::Trace,
         before: &[Bot],
         after: &[Bot],
     ) -> Option<Point> {
         let mut contacts = Vec::new();
-        let mut chain = [None; 3];
-        let end = if let Some(hit) = hit {
-            chain = hit.arc;
-
-            // The first chain entry is the primary bot centre. Its actual
-            // surface hit is closer. Match slots by their pre-tick centres.
-            for (old, new) in before.iter().zip(after) {
-                if new.hp >= old.hp {
-                    continue;
-                }
-                let first = !arc || chain[0] == Some(old.center());
-                let pos = if first { hit.pos } else { old.center() };
-                contacts.push(Contact {
-                    pos,
-                    damage: old.hp - new.hp,
-                    kind: if new.hp == 0 { 2. } else { 1. },
-                });
+        let vr::Trace {
+            chain,
+            impacts,
+            wall,
+            blast,
+        } = trace;
+        for (slot, (old, new)) in before.iter().zip(after).enumerate() {
+            if new.hp >= old.hp {
+                continue;
             }
-            hit.pos
+            let pos = impacts
+                .iter()
+                .find(|(i, _)| *i == slot)
+                .map(|&(_, p)| p)
+                .unwrap_or_else(|| old.center());
+            contacts.push(Contact {
+                pos,
+                damage: old.hp - new.hp,
+                kind: if new.hp == 0 { 2. } else { 1. },
+            });
+        }
+        let stop = impacts
+            .last()
+            .map(|&(_, p)| p)
+            .or(wall)
+            .unwrap_or_else(|| std::array::from_fn(|i| start[i] + dir[i] * 110.));
+        let splash = if impacts.is_empty() && !matches!(id, 5 | FANG) {
+            vr::splash(start, dir, stop)
         } else {
-            let wall = vr::wall(start, dir);
-            let stop = wall.unwrap_or_else(|| std::array::from_fn(|i| start[i] + dir[i] * 110.));
-            let splash = vr::splash(start, dir, stop);
-            if let Some(pos) = splash.or(wall) {
-                contacts.push(Contact {
-                    pos,
-                    damage: 0,
-                    kind: if splash.is_some() { 3. } else { 0. },
-                });
-            }
-            splash.unwrap_or(stop)
+            None
         };
-        let splash = contacts.iter().find(|c| c.kind == 3.).map(|c| c.pos);
+        if let Some(pos) = splash.or(wall) {
+            contacts.push(Contact {
+                pos,
+                damage: 0,
+                kind: if splash.is_some() { 3. } else { 0. },
+            });
+        }
+        let end = splash.unwrap_or(stop);
         self.0.push(Shot {
             start,
             end,
             dir,
             age: 0,
-            element: if arc { 1. } else { 4. },
+            element: id as f32,
+            blast,
             chain,
             contacts,
         });
@@ -141,7 +150,89 @@ impl Batch {
     fn shot(&mut self, shot: &Shot) {
         let age = shot.age as f32;
         let arc = shot.element == 1.;
-        if age < 4. {
+        let id = shot.element as usize;
+        let tint = [
+            0xffcc35, 0x1beaff, 0xff7926, 0xa694ff, 0xff3157, 0xff8822, 0x71ffef, 0xffde75,
+        ][id];
+        if let Some(([x, y, z], radius)) = shot.blast.filter(|_| age < 16.) {
+            let t = age / 16.;
+            let ring = |n: f32| {
+                let (s, c) = (n * std::f32::consts::TAU / 24.).sin_cos();
+                let r = (0.15 + 0.85 * t.sqrt()) * radius as f32;
+                [x + s * r, y + c * r, z + 0.05]
+            };
+            for n in 0..24 {
+                self.line(
+                    ring(n as f32),
+                    ring(n as f32 + 1.),
+                    0.073 * (1. - t),
+                    tint,
+                    1. - t,
+                );
+            }
+        }
+        if matches!(id, 5 | FANG) && age < 8. {
+            let [x, y, z] = shot.dir;
+            let len = x.hypot(y);
+            let (s, c) = if len > 0.001 {
+                (x / len, y / len)
+            } else {
+                (0., 1.)
+            };
+            let side = [c, -s, 0.];
+            let up = [-s * z, -c * z, len];
+            let ray = |a: f32, h: f32, reach: f32| {
+                std::array::from_fn(|i| {
+                    shot.start[i] + reach * (shot.dir[i] * a.cos() + side[i] * a.sin() + up[i] * h)
+                })
+            };
+            let fade = 1. - age / 8.;
+            if id == FANG {
+                // Two tapering strokes sweep diagonally across the cut.
+                for trail in [0., 1.] {
+                    let point = |u: f32| {
+                        ray(
+                            u * 0.63 + age * 0.036 - 0.16,
+                            -u * 0.22 + 0.09 * (1. - u * u) - 0.046 * trail,
+                            1.28 + age * 0.13 - trail * 0.17,
+                        )
+                    };
+                    for n in -10..10 {
+                        let u = n as f32 * 0.1;
+                        let w = 1. - (u + 0.05).powi(2);
+                        self.line(
+                            point(u),
+                            point(u + 0.1),
+                            w * fade * (0.031 - trail * 0.023),
+                            tint,
+                            fade * w.sqrt(),
+                        );
+                    }
+                }
+            } else {
+                for n in -6..=6 {
+                    let u = n as f32;
+                    let a = u * 0.042;
+                    let h = (u * 7.3).sin() * 0.045;
+                    let travel = age * 0.87;
+                    let reach = 2.9 + travel + (u * 2.6).cos();
+                    self.line(
+                        ray(a, h, travel),
+                        ray(a, h, reach),
+                        0.009 * fade,
+                        tint,
+                        fade,
+                    );
+                    self.line(
+                        ray(a, h, reach + 0.28),
+                        ray(a, h, reach + 0.57),
+                        0.014 * fade,
+                        0xffcc35,
+                        fade,
+                    );
+                }
+            }
+        } else if age < 4. {
             if arc {
                 // The bore stroke is thinner than the branching discharge.
                 self.line(shot.start, shot.end, 0.009, 0x1beaff, 0.83 - age * 0.15);
@@ -149,7 +240,13 @@ impl Batch {
                 let start = std::array::from_fn(|i| {
                     shot.start[i] + (shot.end[i] - shot.start[i]) * age * 0.15
                 });
-                self.line(start, shot.end, 0.004, 0xff3157, 0.8 - age * 0.19);
+                self.line(
+                    start,
+                    shot.end,
+                    if id == 4 { 0.004 } else { 0.012 },
+                    tint,
+                    0.8 - age * 0.19,
+                );
             }
         }
         if age < 6. {
@@ -178,12 +275,12 @@ impl Batch {
                 }
             }
         }
-        if !arc && age < 16. {
+        if !arc && id != FANG && age < 16. {
             for i in 0..3 {
                 self.push(308., shot.start, age, [i as f32, 0., 0.], shot.dir);
             }
         }
-        if age < 6. {
+        if id != FANG && age < 6. {
             self.push(302., shot.start, age, [shot.element, 0., 0.], ZERO);
         }
     }
@@ -237,6 +334,20 @@ pub fn instances(
     for shot in &combat.effects.0 {
         out.shot(shot);
     }
+    if let Some(id) = view.weapon.filter(|_| !menu) {
+        let gun = &combat.arsenal;
+        let label = if id == FANG {
+            "MELEE".to_string()
+        } else if gun.reload() > 0 {
+            "RELOAD".to_string()
+        } else {
+            format!("{} / {}", gun.ammo(), STOCK[id])
+        };
+        let low = f32::from(id != FANG && gun.ammo() * 4 <= STOCK[id] && gun.reload() == 0);
+        out.push(315., ZERO, low, ZERO, ZERO);
+        out.text(ZERO, low, NAMES[id], 316., 0.);
+        out.text(ZERO, low, &label, 316., 1.);
+    }
     if let Some(hand) = view.left.filter(|_| !menu && combat.active()) {
         let [a, b, d, _] = hand[3];
         let mut wrist = basin(a, b, d);
@@ -289,10 +400,13 @@ mod tests {
         }
         let dir = [0., 1., 0.];
         let before = h.bots;
-        let hit = h.shoot(eye, dir, 22, 3).unwrap();
-        let pos = hit.pos;
+        let mut gun = vr::Arsenal::default();
+        gun.select(1);
+        assert!(gun.tick(true, false));
+        let trace = gun.resolve(&mut h, Motion::default(), eye, dir);
+        let pos = trace.impacts[0].1;
         let mut effects = Effects::default();
-        effects.shot(eye, dir, true, Some(hit), &before, &h.bots);
+        effects.shot(eye, dir, 1, trace, &before, &h.bots);
         let contacts = &effects.0[0].contacts;
         assert_eq!(contacts.len(), 2);
         assert_eq!(
@@ -315,7 +429,10 @@ mod tests {
         let h = world::water(-14., 14.).unwrap();
         let start = [-14., 14., h + 2.];
         let mut effects = Effects::default();
-        effects.shot(start, [0., 0., -1.], false, None, &[], &[]);
+        let dir = [0., 0., -1.];
+        let trace =
+            vr::Arsenal::default().resolve(&mut Horde::default(), Motion::default(), start, dir);
+        effects.shot(start, dir, 4, trace, &[], &[]);
         assert_eq!(effects.0[0].end, [-14., 14., h]);
         assert_eq!(effects.0[0].contacts[0].kind, 3.);
         assert!(vr::splash(start, [0., 0., -1.], [-14., 14., h + 1.]).is_none());
