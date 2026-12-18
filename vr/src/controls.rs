@@ -1,0 +1,130 @@
+//! Game actions use the independent inputs exposed by the pinned OpenXR host.
+use host::input::{XrButton, XrInput};
+
+pub const ACTIONS: [&str; 5] = ["Jump", "Sprint", "Next weapon", "Prev weapon", "Reload"];
+pub const JUMP: usize = 0;
+pub const SPRINT: usize = 1;
+pub const NEXT: usize = 2;
+pub const PREV: usize = 3;
+pub const RELOAD: usize = 4;
+
+// Stable order in pcvr-v1.bin. Reserve the triggers, start and menu so that
+// even a custom layout can always open settings, save and cancel.
+#[derive(Clone, Copy)]
+enum Key {
+    Button(usize, XrButton),
+    Vertical(i8),
+}
+const KEYS: [(Key, &str); 7] = [
+    (Key::Button(1, XrButton::Secondary), "X"),
+    (Key::Button(0, XrButton::Stick), "L click"),
+    (Key::Vertical(1), "R stick up"),
+    (Key::Vertical(-1), "R stick down"),
+    (Key::Button(1, XrButton::Stick), "R click"),
+    (Key::Button(0, XrButton::Squeeze), "L grip"),
+    (Key::Button(1, XrButton::Squeeze), "R grip"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bindings([u8; ACTIONS.len()]);
+
+impl Default for Bindings {
+    fn default() -> Self {
+        Self([0, 1, 2, 3, 4])
+    }
+}
+impl Bindings {
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let result = Self(bytes.try_into().ok()?);
+        bytes
+            .iter()
+            .enumerate()
+            .all(|(i, &k)| (k as usize) < KEYS.len() && !bytes[..i].contains(&k))
+            .then_some(result)
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+    pub fn name(self, row: usize, frame: bool) -> &'static str {
+        let index = self.0[row] as usize;
+        if index == 0 && !frame {
+            "B"
+        } else {
+            KEYS[index].1
+        }
+    }
+    pub fn change(&mut self, row: usize, dir: i32, original: Self) {
+        let next = (i32::from(self.0[row]) + dir).rem_euclid(KEYS.len() as i32) as u8;
+        // Scrolling past a bound input should not displace its action.
+        *self = original;
+        if let Some(other) = self.0.iter().position(|&k| k == next) {
+            self.0.swap(row, other);
+        } else {
+            self.0[row] = next;
+        }
+    }
+    pub fn hand(self, action: usize) -> usize {
+        match KEYS[self.0[action] as usize].0 {
+            Key::Button(hand, _) => hand,
+            Key::Vertical(_) => 1,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Controls {
+    pub bindings: Bindings,
+    armed: [bool; ACTIONS.len()],
+    held: [bool; ACTIONS.len()],
+    stick_ready: bool,
+    vertical: i8,
+}
+pub struct Actions {
+    pub turn: f32,
+    pub pressed: [bool; ACTIONS.len()],
+    pub jump_held: bool,
+}
+impl Controls {
+    pub fn reset(&mut self) {
+        *self = Self {
+            bindings: self.bindings,
+            ..Default::default()
+        };
+    }
+    pub fn sample(&mut self, input: &XrInput, active: bool) -> Actions {
+        let [left, right] = input.hands;
+        let tracked = [left, right].map(|h| active && h.active && h.tracked);
+        let (x, y) = (right.stick.x, right.stick.y);
+        let mut turn = 0.;
+        // Lock one direction until both axes return to centre. A diagonal
+        // gesture cannot turn the player and change weapons together.
+        if !tracked[1] || x.abs().max(y.abs()) < 0.35 {
+            self.vertical = 0;
+            self.stick_ready = tracked[1];
+        } else if self.stick_ready && x.abs().max(y.abs()) > 0.75 {
+            if x.abs() > y.abs() * 1.2 {
+                turn = x.signum();
+                self.stick_ready = false;
+            } else if y.abs() > x.abs() * 1.2 {
+                self.vertical = y.signum() as i8;
+                self.stick_ready = false;
+            }
+        }
+        let mut pressed = [false; ACTIONS.len()];
+        for (action, event) in pressed.iter_mut().enumerate() {
+            let down = match KEYS[self.bindings.0[action] as usize].0 {
+                Key::Button(hand, button) => input.hands[hand].down(button),
+                Key::Vertical(dir) => self.vertical == dir,
+            };
+            let valid = tracked[self.bindings.hand(action)];
+            *event = valid && self.armed[action] && down;
+            self.held[action] = valid && down && (*event || self.held[action]);
+            self.armed[action] = valid && !down;
+        }
+        Actions {
+            turn,
+            pressed,
+            jump_held: self.held[JUMP],
+        }
+    }
+}

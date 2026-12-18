@@ -1,5 +1,6 @@
 mod audio;
 mod combat;
+mod controls;
 mod draw;
 mod effects;
 mod feedback;
@@ -45,6 +46,7 @@ impl Basin {
         let was_open = self.menu.open;
         let old_levels = self.menu.levels;
         self.menu.update(&pair.input, pair.focused);
+        self.player.controls.bindings = self.menu.bindings;
         let now = pair.time.as_nanos();
         let elapsed = now - *self.start.get_or_insert(now);
         let tm = if readback {
@@ -128,6 +130,9 @@ fn main() -> Result<()> {
             // SAFETY: run.mjs stages the checksum-verified Khronos loader next to this binary.
             let mut headset =
                 unsafe { host::windows::open(&loader, "OVERSLOP VR", Default::default(), false) }?;
+            // The generic Frame profile combines X, Y and B into Secondary.
+            headset.use_frame_x_for_secondary();
+            let profiles = headset.frame_controllers();
             headset.register_manifest(BUNDLE)?;
             let output = audio::Output::open();
             headset.run_with_focus(
@@ -144,6 +149,9 @@ fn main() -> Result<()> {
                             _ => {}
                         }
                     }
+                    basin.menu.frame = profiles
+                        .as_ref()
+                        .is_some_and(|p| p.active().contains(&true));
                     let frames = basin.frames(&pair, false)?;
                     if pair.focused && pair.input.head_tracked {
                         let feedback = &basin.player.feedback;

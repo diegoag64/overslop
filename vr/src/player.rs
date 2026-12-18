@@ -1,3 +1,4 @@
+use super::controls::{Controls, JUMP, NEXT, PREV, RELOAD, SPRINT};
 use host::input::{XrButton, XrInput};
 use rogue_shooter_exact::motion::{Cast, Control, Motion};
 
@@ -13,12 +14,11 @@ pub struct Player {
     remainder: i64,
     pub tick: u32,
     stride: f32,
-    turn_ready: bool,
+    pub controls: Controls,
+    pending_jump: bool,
+    sprinting: bool,
     walk_ready: bool,
     fire_ready: bool,
-    swap_ready: bool,
-    reload_ready: bool,
-    prev_ready: bool,
     hook_ready: bool,
     pending_cast: Option<Cast>,
 }
@@ -75,12 +75,11 @@ impl Player {
         self.remainder = 0;
         self.body.vx = 0.;
         self.body.vy = 0.;
-        self.turn_ready = false;
+        self.controls.reset();
+        self.pending_jump = false;
+        self.sprinting = false;
         self.walk_ready = false;
         self.fire_ready = false;
-        self.swap_ready = false;
-        self.reload_ready = false;
-        self.prev_ready = false;
     }
     fn cancel_hook(&mut self) {
         self.hook_ready = false;
@@ -109,6 +108,7 @@ impl Player {
         };
         let [left, right] = input.hands;
         let tracked = active && right.active && right.tracked;
+        let actions = self.controls.sample(input, active);
         let mut shoot = false;
         let mut anchor = self.anchor.map_or([0.; 3], |a| a.1);
         if tracked {
@@ -120,12 +120,8 @@ impl Player {
                 self.feedback.pulse(1, 0.34, 55);
             }
             self.start_ready = !start;
-            let x = right.stick.x;
-            if x.abs() < 0.35 {
-                self.turn_ready = true;
-            }
-            if self.turn_ready && x.abs() > 0.75 {
-                let angle = x.signum() * std::f32::consts::FRAC_PI_6;
+            if actions.turn != 0. {
+                let angle = actions.turn * std::f32::consts::FRAC_PI_6;
                 // Counter-rotate the tracking origin around the current head,
                 // so a snap turn does not orbit a player who is leaning.
                 let (s, c) = angle.sin_cos();
@@ -135,14 +131,10 @@ impl Player {
                 anchor[1] = -p.z - (s * dx + c * dy);
                 self.anchor = Some((input.recenters, anchor));
                 self.yaw = (self.yaw + angle) % std::f32::consts::TAU;
-                self.turn_ready = false;
             }
-            let swap = right.down(XrButton::Secondary);
             let fire = right.down(XrButton::Trigger);
-            let back = left.active && left.tracked && left.down(XrButton::Secondary);
-            let reload = right.down(XrButton::Stick);
-            let next = self.swap_ready && swap;
-            let prev = self.prev_ready && back;
+            let next = actions.pressed[NEXT];
+            let prev = actions.pressed[PREV];
             if next != prev {
                 const ORDER: [usize; 8] = [4, 1, 2, 3, 5, 6, 7, 0];
                 let index = ORDER
@@ -161,22 +153,15 @@ impl Player {
                     self.feedback.pulse(1, 0.30, 24);
                 }
             }
-            if self.reload_ready && reload {
+            if actions.pressed[RELOAD] {
                 self.combat.pending_reload = true;
             }
-            self.reload_ready = !reload;
-            self.prev_ready = left.active && left.tracked && !back;
-            self.swap_ready = !swap;
             self.fire_ready |= !fire;
             shoot = self.fire_ready && fire;
         } else {
             self.combat.cancel();
             self.start_ready = false;
-            self.turn_ready = false;
             self.fire_ready = false;
-            self.swap_ready = false;
-            self.reload_ready = false;
-            self.prev_ready = false;
         }
         let view = self.view(anchor, right, tracked);
         if shoot {
@@ -202,8 +187,26 @@ impl Player {
             } else if length < 0.18 {
                 self.walk_ready = true;
             }
+            let alive = !self.combat.started || self.combat.health > 0;
+            let available = |action| {
+                let hand = input.hands[self.controls.bindings.hand(action)];
+                alive && walking && hand.active && hand.tracked
+            };
+            // A tap between two 60 Hz steps must survive a display frame.
+            self.pending_jump = available(JUMP) && (self.pending_jump || actions.pressed[JUMP]);
+            if !available(SPRINT) || !self.walk_ready || length < 0.18 {
+                self.sprinting = false;
+            } else if actions.pressed[SPRINT] {
+                self.sprinting = !self.sprinting;
+                if self.sprinting {
+                    self.feedback
+                        .pulse(self.controls.bindings.hand(SPRINT), 0.2, 24);
+                }
+            }
             let gain = if self.walk_ready && length > 0.18 {
-                ((length.min(1.) - 0.18) / 0.82) * 0.45 / length
+                // 2.52 m/s walking and 6.24 m/s running at full deflection.
+                let scale = if self.sprinting { 0.65 } else { 0.45 };
+                ((length.min(1.) - 0.18) / 0.82) * scale / length
             } else {
                 0.
             };
@@ -228,6 +231,8 @@ impl Player {
                 }
                 if self.combat.started && self.combat.health == 0 {
                     self.cancel_hook();
+                    self.pending_jump = false;
+                    self.sprinting = false;
                     self.body.vx = 0.;
                     self.body.vy = 0.;
                     continue;
@@ -247,6 +252,9 @@ impl Player {
                     yaw,
                     side: stick.x * gain,
                     forward: stick.y * gain,
+                    sprint: self.sprinting,
+                    jump: std::mem::take(&mut self.pending_jump),
+                    jump_held: actions.jump_held && walking,
                     grapple: cast.is_some() || (held && before.tether.is_some()),
                     ..Default::default()
                 };
@@ -372,7 +380,123 @@ mod tests {
     }
 
     #[test]
-    fn every_weapon_cycles_once_and_manual_reload_starts_on_right_click() {
+    fn jump_tap_survives_between_ticks_without_switching_weapons() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.update(&input, true, 1, 0);
+        input.hands[1].buttons = XrButton::Secondary.bit();
+        p.update(&input, true, 1, 8_000_000);
+        input.hands[1].buttons = 0;
+        p.update(&input, true, 1, 17_000_000);
+        assert!(p.body.vz > 7. && !p.body.grounded);
+        assert_eq!(p.combat.arsenal.id(), 4);
+        assert!(p.feedback.sounds.iter().any(|s| s.name == "jump"));
+        for i in 2..60 {
+            p.update(&input, true, 1, i * 17_000_000);
+        }
+        assert!(p.body.grounded);
+    }
+
+    #[test]
+    fn jump_and_run_match_at_90_and_120_hz_and_held_jump_does_not_repeat() {
+        let run = |hz: i64| {
+            let mut p = Player::default();
+            let mut input = hands();
+            p.update(&input, true, 1, 0);
+            input.hands[0].stick.y = 1.;
+            input.hands[0].buttons = XrButton::Stick.bit();
+            input.hands[1].buttons = XrButton::Secondary.bit();
+            let mut jumps = 0;
+            for i in 1..=hz {
+                p.update(&input, true, 1, i * 1_000_000_000 / hz);
+                jumps += p
+                    .feedback
+                    .sounds
+                    .iter()
+                    .filter(|s| s.name == "jump")
+                    .count();
+            }
+            assert_eq!(jumps, 1);
+            assert!(p.body.grounded && p.body.y > 3.);
+            p.body
+        };
+        assert_eq!(run(90), run(120));
+    }
+    #[test]
+    fn remapped_jump_cancels_on_tracking_or_focus_loss_until_release() {
+        for lose_focus in [false, true] {
+            let mut p = Player::default();
+            let mut input = hands();
+            let default = p.controls.bindings;
+            p.controls.bindings.change(JUMP, -1, default);
+            p.update(&input, true, 1, 0);
+            input.hands[1].buttons = XrButton::Squeeze.bit();
+            p.update(&input, true, 1, 8_000_000);
+            assert!(p.pending_jump);
+            input.hands[1].tracked = lose_focus;
+            p.update(&input, !lose_focus, 1, 10_000_000);
+            input.hands[1].tracked = true;
+            input.hands[1].stick.y = 1.;
+            p.update(&input, true, 1, 28_000_000);
+            p.update(&input, true, 1, 45_000_000);
+            assert!(p.body.grounded && !p.pending_jump);
+            assert_eq!(p.combat.arsenal.id(), 4);
+            input.hands[1].stick.y = 0.;
+            input.hands[1].buttons = 0;
+            p.update(&input, true, 1, 62_000_000);
+            input.hands[1].buttons = XrButton::Squeeze.bit();
+            p.update(&input, true, 1, 79_000_000);
+            assert!(!p.body.grounded);
+        }
+    }
+    #[test]
+    fn sprint_click_latches_for_one_run() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.update(&input, true, 1, 0);
+        input.hands[0].stick.y = 1.;
+        for i in 1..=20 {
+            input.hands[0].buttons = if i == 1 { XrButton::Stick.bit() } else { 0 };
+            p.update(&input, true, 1, i * 17_000_000);
+        }
+        assert!(p.body.speed() > 4.);
+        input.hands[0].stick.y = 0.;
+        p.update(&input, true, 1, 21 * 17_000_000);
+        input.hands[0].stick.y = 1.;
+        for i in 22..=36 {
+            p.update(&input, true, 1, i * 17_000_000);
+        }
+        assert!(p.body.speed() < 2.6);
+    }
+
+    #[test]
+    fn both_directions_wrap_once_and_never_snap_on_the_same_deflection() {
+        let mut p = Player::default();
+        let mut input = hands();
+        let mut now = 0;
+        let mut frame = |x, y| {
+            input.hands[1].stick.x = x;
+            input.hands[1].stick.y = y;
+            now += 16_666_667;
+            p.update(&input, true, 1, now).weapon
+        };
+        assert_eq!(frame(0., 0.), Some(4));
+        for (y, ids) in [
+            (1., [1, 2, 3, 5, 6, 7, 0, 4]),
+            (-1., [0, 7, 6, 5, 3, 2, 1, 4]),
+        ] {
+            for id in ids {
+                assert_eq!(frame(0.2, y), Some(id));
+                assert_eq!(frame(0., y), Some(id));
+                assert_eq!(frame(1., 0.), Some(id));
+                frame(0., 0.);
+            }
+        }
+        assert_eq!(p.yaw, 0.);
+    }
+
+    #[test]
+    fn manual_reload_starts_on_right_click() {
         let mut player = Player::default();
         let mut input = hands();
         let mut now = 0;
@@ -382,11 +506,6 @@ mod tests {
             player.update(&input, true, 1, now).weapon
         };
         assert_eq!(frame(None), Some(4));
-        for id in [1, 2, 3, 5, 6, 7, 0, 4] {
-            assert_eq!(frame(Some(XrButton::Secondary)), Some(id));
-            assert_eq!(frame(Some(XrButton::Secondary)), Some(id));
-            frame(None);
-        }
         frame(Some(XrButton::Trigger));
         frame(None);
         frame(Some(XrButton::Stick));
@@ -446,18 +565,22 @@ mod tests {
         input.hands[1].buttons = XrButton::Trigger.bit();
         p.update(&input, true, 1, 17_000_000);
         input.hands[1].buttons = 0;
-        input.hands[0].buttons = XrButton::Secondary.bit();
+        input.hands[1].stick.y = -1.;
         assert_eq!(p.update(&input, true, 1, 34_000_000).weapon, Some(0));
-        input.hands[0].buttons = 0;
-        input.hands[1].buttons = XrButton::Secondary.bit();
+        input.hands[1].stick.y = 0.;
+        p.update(&input, true, 1, 42_000_000);
+        input.hands[1].stick.y = 1.;
         assert_eq!(p.update(&input, true, 1, 51_000_000).weapon, Some(4));
         assert_eq!(p.combat.arsenal.ammo(), 11);
+        input.hands[1].stick.y = 0.;
         input.hands[1].buttons = XrButton::Stick.bit();
         p.update(&input, true, 1, 68_000_000);
         let mark = p.combat.arsenal.reload();
         assert_eq!(mark, 1);
-        input.hands[1].buttons = XrButton::Secondary.bit();
+        input.hands[1].buttons = 0;
+        input.hands[1].stick.y = 1.;
         assert_eq!(p.update(&input, true, 1, 85_000_000).weapon, Some(4));
+        input.hands[1].stick.y = 0.;
         let paused = p.combat.arsenal.reload();
         p.update(&input, false, 2, 102_000_000);
         p.update(&input, true, 3, 8_000_000_000);
@@ -722,8 +845,9 @@ mod combat_tests {
     #[test]
     fn arc_comet_chains_from_the_muzzle() {
         let (mut p, mut input) = setup();
-        input.hands[1].buttons = XrButton::Secondary.bit();
+        input.hands[1].stick.y = 1.;
         p.update(&input, true, 1, 51_000_000);
+        input.hands[1].stick.y = 0.;
         p.combat.horde = Default::default();
         for (i, b) in p.combat.horde.bots[..2].iter_mut().enumerate() {
             b.kind = 2;

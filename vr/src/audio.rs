@@ -425,6 +425,7 @@ mod tests {
                 "sleeve",
                 "grapple",
                 "step",
+                "jump",
                 "land",
                 "splash",
                 "deploy",

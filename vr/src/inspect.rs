@@ -27,6 +27,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "attack",
         "graphics",
         "preview",
+        "controls",
         "cancel",
         "animated",
         "range",
@@ -91,10 +92,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             right.grip.position.x = 0.30;
             right.grip.position.y = -0.24;
             right.grip.position.z = -0.43;
+            right.stick.y = if label == "comet" { 1. } else { 0. };
             right.buttons = match step {
                 _ if label == "contact" => host::input::XrButton::Trigger.bit(),
                 3 => host::input::XrButton::Trigger.bit(),
-                4 => host::input::XrButton::Secondary.bit(),
                 _ if label == "wave" => host::input::XrButton::Primary.bit(),
                 _ => 0,
             };
@@ -166,7 +167,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 return Err("no incoming damage; fix: check enemy pursuit".into());
             }
         }
-        if matches!(label, "graphics" | "preview" | "cancel") {
+        if matches!(label, "graphics" | "preview" | "controls" | "cancel") {
             let left = &mut pair.input.hands[0];
             left.active = true;
             left.tracked = true;
@@ -178,9 +179,15 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             } else {
                 0
             };
+            pair.input.hands[1].tracked = true;
+            pair.input.hands[1].stick.x = 0.;
+            pair.input.hands[0].stick.x = 0.;
             if label == "preview" {
                 basin.menu.update(&pair.input, true);
                 pair.input.hands[0].stick.x = -1.;
+            }
+            if label == "controls" {
+                pair.input.hands[1].stick.x = 1.;
             }
             if label == "cancel" {
                 pair.input.hands[1].tracked = true;
@@ -336,9 +343,14 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 return Err(format!("unexpected feedback at {label}; fix: emit one set of tracked cues per stereo pair").into());
             }
         }
-        if matches!(label, "graphics" | "preview" | "cancel") {
+        if label == "comet" && basin.player.combat.arsenal.id() != 1 {
+            return Err(
+                "wrong weapon after stick flick; fix: select Arc Comet on right stick up".into(),
+            );
+        }
+        if matches!(label, "graphics" | "preview" | "controls" | "cancel") {
             let changed = basin.menu.quality != original;
-            if changed != (label == "preview")
+            if changed != matches!(label, "preview" | "controls")
                 || basin.menu.open != (label != "cancel")
                 || basin.player.combat.paint() != paused
             {
@@ -385,6 +397,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     | "attack"
                     | "graphics"
                     | "preview"
+                    | "controls"
                     | "cancel"
                     | "animated"
                     | "range"
@@ -706,9 +719,8 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             ];
             if label == "combat" {
                 // Repeat the point-blank chain, without resetting earlier debris.
-                pair.input.hands[1].buttons = if frame == 0 {
-                    host::input::XrButton::Secondary.bit()
-                } else if frame % 12 == 3 {
+                pair.input.hands[1].stick.y = if frame == 0 { 1. } else { 0. };
+                pair.input.hands[1].buttons = if frame % 12 == 3 {
                     for (j, b) in basin.player.combat.horde.bots[..3].iter_mut().enumerate() {
                         b.kind = 0;
                         b.x = 0.2 + j as f32 * 1.5;

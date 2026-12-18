@@ -60,6 +60,13 @@ impl Feedback {
     pub fn movement(&mut self, before: Motion, body: Motion, stride: &mut f32, tick: u32) {
         if body.wet && !before.wet {
             self.play("splash", None, 0.72, 1.);
+        } else if !body.grounded
+            && body.tether.is_none()
+            && body.vz > 6.
+            && body.vz < 10.
+            && (before.grounded || body.vz > before.vz + 1. || before.tether.is_some())
+        {
+            self.play("jump", None, 0.65, 1.);
         } else if body.grounded && !before.grounded && before.vz < -4. {
             self.play("land", None, 0.62, 1.);
         }
