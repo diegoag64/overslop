@@ -93,8 +93,8 @@ const table = timings.map(line => {
 const details = (label, values) => `<details><summary>${label}</summary>\n\n~~~text\n${values.join("\n")}\n~~~\n\n</details>`;
 add("PCVR verification", [
   report.build + ". The inspection captured " + poses.length + " stereo pairs.",
-  "**" + result.split(";")[0].replace("test result: ok. ", "") + "** · " +
-    tests.filter(t => t.endsWith("ignored")).length + " skipped",
+  // Cargo can append a reason to each ignored test. Use its totals directly.
+  "**" + result.match(/\d+ (?:passed|failed|ignored)/g).join(" · ") + "**",
   report.scope,
   "## Offscreen stereo performance",
   "2048 × 2048 per eye. Each scene uses 30 warmup pairs and 120 measured pairs.",
