@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["bake"]
+
+[package]
+name = "overslop-vr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rogue-shooter-exact = { path = "..", default-features = false, features = ["vr"] }
+host = { package = "exact-game-quest-vulkan", git = "https://github.com/diegoag64/exact3-vr.git", rev = "3af1183aa7bf75a17f2deb49d76eabca8e203a34" }
+exact-gpu-device = { path = "../engine/gpu/device" }
+exact-gpu-vulkan = { path = "../engine/gpu/vulkan" }
+exact-gpu-manifest = { path = "../engine/gpu/manifest" }
+openxr = { version = "0.22", default-features = false, features = ["loaded"] }
+png = "0.18"
+
+[patch."https://github.com/expo/exact.git"]
+exact-game-core = { path = "../engine/game/core" }
+exact-game-data = { path = "../engine/game/data" }
+exact-gpu-device = { path = "../engine/gpu/device" }
+exact-gpu-vulkan = { path = "../engine/gpu/vulkan" }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"

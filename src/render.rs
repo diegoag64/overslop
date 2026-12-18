@@ -88,7 +88,7 @@ impl Item {
         self.0[11] = alpha.clamp(0., 1.) - 1.;
         self
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "vr"))]
     pub(crate) fn style(self) -> f32 {
         self.0[8]
     }

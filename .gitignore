@@ -35,3 +35,4 @@ xcuserdata/
 *.mobileprovision
 
 /server/target/
+/vr/target/
