@@ -1,12 +1,22 @@
 //! Game actions use the independent inputs exposed by the pinned OpenXR host.
 use host::input::{XrButton, XrInput};
 
-pub const ACTIONS: [&str; 5] = ["Jump", "Sprint", "Next weapon", "Prev weapon", "Reload"];
+pub const ACTIONS: [&str; 7] = [
+    "Jump",
+    "Sprint",
+    "Next weapon",
+    "Prev weapon",
+    "Reload",
+    "Slide",
+    "Dodge",
+];
 pub const JUMP: usize = 0;
 pub const SPRINT: usize = 1;
 pub const NEXT: usize = 2;
 pub const PREV: usize = 3;
 pub const RELOAD: usize = 4;
+pub const SLIDE: usize = 5;
+pub const DODGE: usize = 6;
 
 // Stable order in pcvr-v1.bin. Reserve the triggers, start and menu so that
 // even a custom layout can always open settings, save and cancel.
@@ -30,12 +40,22 @@ pub struct Bindings([u8; ACTIONS.len()]);
 
 impl Default for Bindings {
     fn default() -> Self {
-        Self([0, 1, 2, 3, 4])
+        Self([0, 1, 2, 3, 4, 5, 6])
     }
 }
 impl Bindings {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let result = Self(bytes.try_into().ok()?);
+        // Keep the original five actions on upgrade, including custom grips.
+        let result = if bytes.len() == 5 {
+            let mut keys = Self::default();
+            keys.0[..5].copy_from_slice(bytes);
+            let mut remaining = (0..KEYS.len() as u8).filter(|k| !bytes.contains(k));
+            keys.0[5] = remaining.next()?;
+            keys.0[6] = remaining.next()?;
+            keys
+        } else {
+            Self(bytes.try_into().ok()?)
+        };
         bytes
             .iter()
             .enumerate()
@@ -83,6 +103,7 @@ pub struct Actions {
     pub turn: f32,
     pub pressed: [bool; ACTIONS.len()],
     pub jump_held: bool,
+    pub slide_held: bool,
 }
 impl Controls {
     pub fn reset(&mut self) {
@@ -125,6 +146,7 @@ impl Controls {
             turn,
             pressed,
             jump_held: self.held[JUMP],
+            slide_held: self.held[SLIDE],
         }
     }
 }

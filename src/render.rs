@@ -2,7 +2,7 @@
 mod air;
 mod cadence;
 mod cast;
-#[cfg(feature="vr")]
+#[cfg(feature = "vr")]
 pub use cast::enemy_palette;
 #[cfg(feature = "vr")]
 pub use rig::{gloves, starter};
@@ -14,7 +14,7 @@ mod fall;
 mod festival;
 pub(crate) use festival::pigment;
 mod materials;
-#[cfg(feature="vr")]
+#[cfg(feature = "vr")]
 pub(crate) use materials::reduce as vr_mips;
 mod occlusion;
 pub(crate) mod prints;
@@ -126,6 +126,10 @@ impl Item {
         style: f32,
     ) -> Self {
         Self([x, y, z, a, w, d, h, id as f32, style, 0., 0., 0.])
+    }
+    #[cfg(feature = "vr")]
+    pub(crate) fn vr_sprite(self) -> [f32; 8] {
+        self.0[..8].try_into().unwrap()
     }
     pub(crate) fn ui(
         x: f32,

@@ -1,21 +1,21 @@
 use super::{feedback::Feedback, player::View};
-use rogue_shooter_exact::{enemies::Horde, motion::Motion, vr, world};
+use rogue_shooter_exact::{motion::Motion, vr, world, State};
 
-pub const SLOTS: usize = 9;
+pub const SLOTS: usize = 24;
 const LINK_BYTES: usize = 32 * 3 * 16;
 const BOT_BYTES: usize = 48 + LINK_BYTES;
 pub const BYTES: usize = 16 + SLOTS * BOT_BYTES;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Combat {
-    pub horde: Horde,
-    pub health: u32,
+    pub transfer: Option<Motion>,
     pub started: bool,
-    tick: u32,
     hurt: u32,
     confirm: u32,
     pub arsenal: vr::Arsenal,
     pub pending_reload: bool,
+    pub pending_power: bool,
+    pub launcher: Option<([f32; 3], [f32; 3])>,
     pending: Option<Shot>,
     pub effects: super::effects::Effects,
 }
@@ -25,33 +25,51 @@ pub struct Poses {
     pub shadows: Vec<[f32; 11]>,
     pub sockets: [[f32; 3]; SLOTS],
 }
+#[derive(Clone)]
 struct Shot {
     muzzle: [f32; 3],
     grip: [f32; 3],
     dir: [f32; 3],
 }
 
+impl std::ops::Deref for Combat {
+    type Target = State;
+    fn deref(&self) -> &State {
+        self.arsenal.state()
+    }
+}
+impl std::ops::DerefMut for Combat {
+    fn deref_mut(&mut self) -> &mut State {
+        self.arsenal.state_mut()
+    }
+}
 impl Combat {
+    pub fn running(&self) -> bool {
+        self.started && self.health > 0
+    }
     pub fn active(&self) -> bool {
         self.health > 0 && self.horde.remaining() > 0
     }
     pub fn start(&mut self, body: &Motion) {
-        if self.active() {
+        if self.running() {
             return;
         }
         let id = self.arsenal.id();
         *self = Self {
-            health: 100,
             started: true,
             ..Default::default()
         };
         self.arsenal.select(id);
-        self.horde.spawn(1, [body.x, body.y, body.z], 1);
+        self.arsenal.begin(*body);
     }
     pub fn cancel(&mut self) {
+        self.disarm();
+        self.arsenal.stop_flash();
+    }
+    pub fn disarm(&mut self) {
         self.pending = None;
         self.pending_reload = false;
-        self.arsenal.stop_flash();
+        self.pending_power = false;
     }
     pub fn aim(&mut self, v: &View) {
         let [x, y, z, yaw] = v.origin;
@@ -97,6 +115,39 @@ impl Combat {
             self.cancel();
             return;
         }
+        let mut before = self.horde;
+        if self.started {
+            let wave = self.wave;
+            let launch = self
+                .launcher
+                .filter(|(at, _)| world::clear(eye, *at))
+                .unwrap_or((eye, forward));
+            let cast = std::mem::take(&mut self.pending_power);
+            self.transfer = self.arsenal.advance(*body, forward, cast, launch);
+            if self.events & (1 << 19) != 0 {
+                feedback.play("cast", Some(launch.0), 0.85, 1.);
+                feedback.pulse(0, 0.6, 74);
+            }
+            let c = self.cast;
+            if c.impact == 1 || self.events & (1 << 20) != 0 {
+                let cue = match (c.kind, c.impact) {
+                    (1, 1) => "vortex",
+                    (1, _) => "implosion",
+                    (2, _) => "eruption",
+                    _ => "thunder",
+                };
+                feedback.play(cue, Some([c.center.x, c.center.y, c.center.z]), 0.8, 1.);
+                feedback.pulse(0, 0.45, 45);
+            }
+            if self.wave != wave {
+                before = self.horde;
+                feedback.play("deploy", None, 0.75, 1.);
+            }
+            if self.transfer.is_some() {
+                self.cancel();
+                return;
+            }
+        }
         let shot = self.pending.take();
         let id = self.arsenal.id();
         let old = self.arsenal.reload();
@@ -113,7 +164,6 @@ impl Combat {
                 feedback.pulse(1, if mark == 49 { 0.37 } else { 0.21 }, 25);
             }
         }
-        let fighting = self.active();
         if let Some(shot) = shot.filter(|_| fired) {
             let (cue, strength, ms) = [
                 ("shot", 0.46, 31),
@@ -129,12 +179,10 @@ impl Combat {
             feedback.pulse(1, strength, ms);
             if world::clear(eye, shot.grip) && world::clear(shot.grip, shot.muzzle) {
                 let before = self.horde.bots;
-                let trace = self
-                    .arsenal
-                    .resolve(&mut self.horde, *body, shot.muzzle, shot.dir);
+                let trace = self.arsenal.shoot(*body, shot.muzzle, shot.dir);
                 let mut damaged = before
                     .iter()
-                    .zip(&self.horde.bots)
+                    .zip(&self.arsenal.state().horde.bots)
                     .filter(|(a, b)| a.hp > b.hp);
                 if let Some((bot, after)) = damaged.next() {
                     self.confirm = 7;
@@ -151,24 +199,28 @@ impl Combat {
                         feedback.pulse(0, 0.17, 18);
                     }
                 }
-                if let Some(pos) =
-                    self.effects
-                        .shot(shot.muzzle, shot.dir, id, trace, &before, &self.horde.bots)
-                {
+                if let Some(pos) = self.effects.shot(
+                    shot.muzzle,
+                    shot.dir,
+                    id,
+                    trace,
+                    &before,
+                    &self.arsenal.state().horde.bots,
+                ) {
                     feedback.play("splash", Some(pos), 0.52, 1.35);
                 }
             }
         }
-        if !fighting {
+        if !self.started {
             return;
         }
-        self.tick = self.tick.wrapping_add(1);
         let damage = if self.active() {
-            vr::tick_in_view(&mut self.horde, body, self.tick, eye, forward)
+            let tick = self.time;
+            vr::tick_in_view(&mut self.horde, body, tick, eye, forward)
         } else {
             0
         };
-        if self.horde.remaining() == 0 {
+        if self.arsenal.finish(&before, damage) {
             feedback.play("win", None, 0.78, 1.);
             feedback.pulse(0, 0.58, 120);
             return;
@@ -189,8 +241,7 @@ impl Combat {
         if let Some(pos) = vr::incoming(&mut self.horde, body) {
             feedback.play("incoming", Some(pos), 0.8, 1.);
         }
-        if damage > 0 {
-            self.health = self.health.saturating_sub(damage);
+        if self.events & 512 != 0 {
             self.hurt = 14;
             feedback.play("hurt", None, 0.85, 1.);
             let dead = self.health == 0;
@@ -235,7 +286,8 @@ impl Combat {
                 continue;
             }
             let alert = if b.charge > 0 || b.strike > 0 { 1. } else { 0. };
-            let (palette, socket) = vr::enemy_palette(b, self.tick, i, &mut shadows);
+            let (palette, socket) =
+                vr::enemy_palette(b, self.time, self.round_age, i, &mut shadows);
             data.extend(
                 [
                     b.x,

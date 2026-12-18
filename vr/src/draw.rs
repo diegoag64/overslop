@@ -43,14 +43,14 @@ fn backdrop(tag: f32) -> rogue_shooter_exact::vr::Mesh {
     cube
 }
 
-// Mesh order in Scene::new. Six bot archetypes precede the special draws.
-const EFFECTS: usize = 6;
+// Mesh order in Scene::new. All bot archetypes precede the special draws.
+const EFFECTS: usize = 15;
 const SKY: usize = EFFECTS + 1;
 const PANEL: usize = SKY + 1;
 const TERRAIN: usize = PANEL + 1;
 fn outlined(id: i32) -> bool {
     matches!(id, -10 | -8 | -7 | -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
-                    56..=58 | 60..=87 | 98..=156 | 159..=162 | 201..=209)
+                    56..=58 | 60..=87 | 98..=156 | 159..=162 | 201..=224)
 }
 const MAX_INSTANCES: usize = 65536;
 #[derive(Default)]
@@ -263,11 +263,23 @@ fn setup(
         [768, 336],
         vec![include_bytes!("../../assets/letters.bin")[96..]
             .iter()
-            .flat_map(|&v| [v, 0, 0, 255])
+            .flat_map(|&v| [v, 0, 0, v])
             .collect()],
     );
     let panel = ([1024, 768], vec![vec![0; 1024 * 768 * 4]]);
-    for (i, ([w, hgt], mips)) in maps.iter().chain([&font, &panel]).enumerate() {
+    let store = (
+        [1152, 384],
+        vec![include_bytes!("../../assets/store.rgba").to_vec()],
+    );
+    let arsenal = (
+        [1536, 384],
+        vec![include_bytes!("../../assets/arsenal.rgba").to_vec()],
+    );
+    for (i, ([w, hgt], mips)) in maps
+        .iter()
+        .chain([&font, &panel, &store, &arsenal])
+        .enumerate()
+    {
         let id = i as u32 + 8;
         let (mut width, mut height) = (*w, *hgt);
         let desc = TextureDesc {
@@ -326,12 +338,12 @@ fn setup(
         },
     ));
     layout.push(BindingLayout {
-        binding: 10,
+        binding: 12,
         visibility: Stages::Fragment,
         kind: BindingKind::Sampler,
     });
     bindings.push(Binding {
-        binding: 10,
+        binding: 12,
         resource: BindingResource::Sampler(h(0)),
     });
     commands.extend([
@@ -414,8 +426,8 @@ pub fn frame(
 ) -> Frame {
     let [aa, _, shadows, reflections, ink, clouds] = menu.quality.0;
     let msaa = aa > 0;
-    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48;
-    debug_assert!(length <= 16384);
+    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 48;
+    debug_assert!(length <= 65536);
     let color = eye * 3;
     let depth = color + 1;
     let [width, height] = camera.size();
@@ -561,6 +573,10 @@ pub fn frame(
         let [x, y, z] = std::array::from_fn(|i| hook.end[i] - hook.start[i]);
         offhand[1][3] = -hook.extension.powi(2) * x.hypot(y).hypot(z);
     }
+    // The launcher is stowed in Build, so the panel can use its tracking transform.
+    if let Some(board) = view.board {
+        offhand = board.axes;
+    }
     bytes.extend(offhand.into_iter().flatten().flat_map(f32::to_le_bytes));
     let gun = &combat.0.arsenal;
     bytes.extend_from_slice(rogue_shooter_exact::vr::vr_grip(
@@ -568,6 +584,12 @@ pub fn frame(
         gun.flash(),
         gun.reload(),
     ));
+    bytes.extend(
+        gun.fields()
+            .into_iter()
+            .flatten()
+            .flat_map(f32::to_le_bytes),
+    );
     debug_assert_eq!(bytes.len() as u32 - offset, length);
     commands.push(WriteBuffer {
         buffer: h(1),
@@ -576,7 +598,7 @@ pub fn frame(
     });
     commands.push(BeginRenderPass(PassDesc {
         pass: eye,
-        reads: (8..=16).map(h).collect(),
+        reads: (8..=18).map(h).collect(),
         colors: vec![ColorAttachment {
             view: h(if msaa { color + 2 } else { color }),
             resolve: msaa.then(|| h(color)),
@@ -618,6 +640,7 @@ pub fn frame(
     let single = |cmd: &mut Vec<Command>, i: usize| draw(cmd, i, 3, scene.draws[i].1.start, 1);
     let held = |i| {
         !menu.open
+            && view.board.is_none()
             && match i {
                 0..=7 => view.weapon == Some(i),
                 8 => view.weapon.is_some(),

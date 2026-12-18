@@ -262,7 +262,7 @@ impl Hud<'_> {
             [bx, by, bw, bh],
             if self.team.is_some() {
                 "B    CLOSE"
-            } else if TOUCH {
+            } else if TOUCH || cfg!(feature = "vr") {
                 "RESUME"
             } else {
                 "B    RESUME"
@@ -300,7 +300,7 @@ impl Hud<'_> {
                 color,
                 title,
             );
-            if !TOUCH && !narrow && i != index {
+            if !TOUCH && !cfg!(feature = "vr") && !narrow && i != index {
                 let left = (i + 1) % 3 == index;
                 let x = if left { x + 34. } else { x + width - 40. };
                 self.slab(x - 14., y + 16., 32., 32., INK);
@@ -331,9 +331,25 @@ impl Hud<'_> {
                 let item = s.offer(slot);
                 let [x, y, w, h] = rect;
                 let (key, benefit, tint) = if i == 0 {
-                    (if TOUCH { "+" } else { "F" }, "+25 HP", GREEN)
+                    (
+                        if TOUCH || cfg!(feature = "vr") {
+                            "+"
+                        } else {
+                            "F"
+                        },
+                        "+25 HP",
+                        GREEN,
+                    )
                 } else {
-                    (if TOUCH { "+" } else { "G" }, "FILL TO 30", CYAN)
+                    (
+                        if TOUCH || cfg!(feature = "vr") {
+                            "+"
+                        } else {
+                            "G"
+                        },
+                        "FILL TO 30",
+                        CYAN,
+                    )
                 };
                 let available = item.status == "BUY" && item.price <= s.credits;
                 let active = hover == Some(Pick(slot));
@@ -364,7 +380,11 @@ impl Hud<'_> {
                     reroll(narrow),
                     &format!(
                         "{}REROLL   {} CR",
-                        if TOUCH { "" } else { "R    " },
+                        if TOUCH || cfg!(feature = "vr") {
+                            ""
+                        } else {
+                            "R    "
+                        },
                         s.reroll_price()
                     ),
                     hover == Some(Reroll),
@@ -395,6 +415,7 @@ impl Hud<'_> {
             0 if n_def == 2 => "UPGRADE INSTALLED DEFENSES TO RANK II",
             0 => "REROLL CHANGES CARDS 1, 5 AND 9",
             1 => "SELECT AN EQUIPPED WEAPON TO UPGRADE",
+            _ if cfg!(feature = "vr") => "D-PAD UP   CAST POWER",
             _ if TOUCH => "TAP THE BOLT TO CAST",
             _ => "T   CAST EQUIPPED POWER",
         };
@@ -453,7 +474,9 @@ impl Hud<'_> {
                 17.,
                 930.,
                 COOL,
-                if TOUCH {
+                if cfg!(feature = "vr") {
+                    "RIGHT TRIGGER   SELECT          A   RESUME"
+                } else if TOUCH {
                     "TAP A CARD TO BUY, EQUIP OR UPGRADE"
                 } else if self.team.is_some() {
                     "Q / E   BROWSE       B   CLOSE       P   PAUSE SQUAD"
@@ -467,7 +490,13 @@ impl Hud<'_> {
             );
         }
         if let Some([x, y]) = s.shop.pointer.then_some(s.shop.cursor) {
-            self.shape([x, y, 29., 36.], WHITE, 1., 8, 0.);
+            if cfg!(feature = "vr") {
+                self.mark(x, y, 24., INK, 1);
+                self.mark(x, y, 18., CYAN, 1);
+                self.mark(x, y, 9., WHITE, 1);
+            } else {
+                self.shape([x, y, 29., 36.], WHITE, 1., 8, 0.);
+            }
         }
     }
 

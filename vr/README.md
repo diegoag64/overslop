@@ -10,15 +10,19 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | --- | --- |
 | Left stick | Walk relative to head direction, up to 2.52 m/s on level ground |
 | Left stick click while moving | Sprint up to 6.24 m/s. Click again or center the stick to walk |
+| Left grip | Slide while running |
+| Right grip | Dodge |
 | X | Jump. Tap for a short hop or hold for more height |
 | Left trigger | Aim with the left hand, hold to grapple, release to coast |
 | Right stick left or right | Turn 30 degrees, then center the stick before turning again |
 | Right controller | Position the grip and aim the barrel |
-| A | Start the first wave or replay it after victory or defeat |
+| A | Start a run, toggle Build during a run, or retry after defeat |
+| D-pad up | Cast the equipped power along the left launcher |
+| Right trigger in Build | Select the card, tab or button under the beam |
 | Right trigger | Fire along the barrel or sweep with Fang. Hold to repeat |
 | Right stick up / down | Next / previous weapon. Center the stick between selections |
 | Right stick click | Reload a partially used magazine |
-| D-pad down or View | Open Settings and pause the fight |
+| D-pad down or View | Open the pause menu or return to play |
 
 Center the sticks and release the buttons after returning from the dashboard.
 Traversal uses the game's 60 Hz movement and collision code across the
@@ -27,31 +31,87 @@ The map perimeter and the closed gates of the Hollow Court still block travel.
 
 The default **Equipment** view shows a floating weapon on the right and a
 mechanical grapple launcher on the left. To restore the original gloves,
-press D-pad down, change **Hands** to **Gloves** and press A. This preference is
+pause, choose **Options**, change **Hands** to **Gloves** and press A. This preference is
 independent of the graphics preset and leaves the controls unchanged.
 
-Press A to fight the nine bots in wave one. Raise the launcher to see
-the radar and kill count above it. The top of the radar follows your gaze. Red
+Press A to fight the nine bots in wave one. The next round starts automatically.
+Raise the launcher to see the radar, round and credits. The lower row shows
+kills until you buy a power, then its cooldown and readiness. The top of the radar follows your gaze. Red
 chevrons mark distant targets. They turn gold during a windup. Wounded
 bots show a health bar. The enemy director uses the tracked head pose.
 
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
-flashes at the edge of your vision. Press A after victory or defeat to
-restore health and refill all magazines at your current position.
+flashes at the edge of your vision. Press A after defeat to start a fresh run.
+
+### Build and rounds
+
+During combat or a round break, press A to pause and place the Build sheet
+in front of you. Look around or lean in to read it. Point the right controller
+and tap its trigger to select. Choose **Resume** or press A to return.
+Release the trigger before firing. Pausing in Build keeps the current tab.
+
+- **Mods** offers perks, defensive modules, supplies and rerolls.
+- **Arsenal** keeps all eight base weapons available for VR cycling. Equip
+  a weapon, then select it again to buy the next tier.
+- **Powers** offers Gravity Bomb, Fire Bomb and Storm Grenade. Aim the
+  left launcher through the charge and release. D-pad left, up and right
+  share the same action on Frame. On Touch use left Y.
+
+A run starts with 100 credits. A regular kill pays 4, clearing a wave pays
+20 and an unwounded clear adds 15 before bonuses. Supplies restock on a clear.
+The roster grows to 24. Every fifth round brings a boss. Every 30th round
+transfers you into the Hollow Court and back after the fight. The transfer
+skips the moving camera sequence to keep the headset under your control.
+
+## Pause a run
+
+Press **D-pad down** or **View**. The panel stays where you opened it while
+you look around. Point the right controller at a button and tap the trigger,
+or move the left stick and press **A**. Press **X** to go back. On the main
+pause panel, X or the pause button resumes play.
+
+- **Resume** continues the fight, free roam or the open Build tab.
+- **Options** opens graphics, equipment, spectator, audio, haptics and bindings.
+  Press A to save or X to discard edits. Both return to the pause panel.
+- **Controls** shows the current bindings and traversal tips.
+- **Restart Run** starts round one at Basin spawn with a fresh loadout and
+  100 credits. In free roam this button reads **Start Run**.
+- **End Run** returns to free roam. Press A in the basin to start again.
+
+Restarting or ending an existing run requires a second selection. Choose
+**Cancel** to keep the run. Both actions keep your PCVR settings.
 
 ### Change bindings
 
-Press D-pad down, then flick the right stick sideways to switch between
+Pause and choose **Options**, then flick the right stick sideways to switch between
 **Settings** and **Controls**. Move the left stick up or down to choose an
 action and left or right to change its binding. Center the stick between moves.
-Jump, sprint, next weapon, previous weapon and reload can use X, either
+Jump, sprint, next weapon, previous weapon, reload, slide and dodge can use X, either
 stick click, either grip, or right stick up or down. Choosing an occupied
 input swaps the two actions. Move sideways on **Reset bindings** to restore
 the defaults. Press A to save or X to cancel edits on both pages.
 
 The Steam Frame profile in the pinned host groups X, Y and B together by
 default. OVERSLOP requests the X-only binding. B and Y remain unassigned.
-On Touch, left X opens Settings and right B takes the place of Frame X.
+On Touch, left X opens the pause menu and right B takes the place of Frame X.
+
+## Record the PCVR view
+
+Pause with D-pad down or View and select **Options**. Use the left stick to highlight
+**Spectator** below Hands, flick left or right to select **1440p 60**, then press
+**A** to save. **X** cancels. Spectator starts off for new and existing installs.
+
+In OBS, use Window Capture and select **OVERSLOP VR - Spectator**. Capture game
+audio separately. The window supplies a live picture and leaves recording to
+your capture software. Keep it visible at the size you want to capture. The
+window fits the picture to its client area and adds black bars as needed.
+
+The camera renders a separate 2560 × 1440 view at up to 60 fps with your
+graphics settings. It follows the center of your head with light smoothing
+and tilts down slightly during play to keep the weapons in frame. Headset tracking stays
+unchanged. The extra view uses GPU time and memory. Minimize the window to
+pause desktop rendering, close it to stop for this session, or save **Off**
+in Settings to keep it disabled on future launches.
 
 ## Grappling
 
@@ -69,8 +129,8 @@ Release to keep your momentum. The wrist radar returns as the cable
 retracts. The camera follows your head without adding the desktop roll
 or changing the field of view.
 
-Opening Settings, recentering, losing focus or losing left-hand tracking
-cuts the line. Release the trigger before casting again. If your controller
+Pausing freezes a swing. Keep the trigger held through Resume to stay attached.
+During play, recentering, losing focus or losing left-hand tracking cuts the line. Release the trigger before casting again. If your controller
 clips through a wall, point away from it to cast from your side of the
 wall. You can also grapple moving airships and cranes. The cable follows
 the moving attachment point.
@@ -116,7 +176,7 @@ changes and at three points in the reload animation. The left hand confirms hits
 kills. Both hands signal the start of a wave and incoming damage. Only
 tracked hands receive requests. Leaving focus clears pending sounds.
 
-Open Settings with D-pad down. The bottom three rows adjust Effects, Music and
+Pause and choose **Options**. The bottom three rows adjust Effects, Music and
 Haptics independently, from Off to 100% in 25% steps. The defaults are
 75%, 50% and 75%. Changing Effects previews a hit. Changing Haptics previews
 a pulse in the left hand. Save with A or cancel with X. Older six-byte
@@ -144,8 +204,9 @@ sun and lamp maps, terrain survey and vegetation. The two renderers share
 the particle shapes, strike paths, mist, ground contact shadows and bird
 routes. Both eyes use the same effect positions and animation phase.
 The wrist HUD and damage vignette are specific to VR. Some prop animations
-and surface shading still differ. Later waves, bosses, powers and shop
-upgrades are outside this preview.
+and surface shading still differ. Build reuses the browser layout, artwork,
+font shader and hit regions. The stereo renderer draws the same power fields
+and boss warning footprints on the terrain.
 
 ## Run from the repository root
 
@@ -190,7 +251,11 @@ The combat checks cover firing after a turn, incoming damage, defeat and
 restart. Inspect the wave, flight and attack image pairs in the same folder.
 The far fixture checks a drone and its marker 56 metres ahead. Contact
 and debris capture an Arc Comet kill and chain hit seven ticks apart.
-Radar, clear and down cover the wrist display and both replay prompts.
+Radar, clear and down cover the wrist display, intermission and retry prompt.
+The shop sequence buys Fire Bomb for 85 credits while the enemies stay paused.
+The cast and round pairs show all three powers, rounds 5, 20, 21 and 30,
+and a Goliath attack warning. A test clears the roster programmatically
+each round through the return from the Court to round 31.
 The hook sequence checks both controller silhouettes when changing from
 Gloves to Equipment. It compares the cliff sight against the same pose with the
 trigger held through tracking recovery. Both eyes must show the marker
@@ -213,16 +278,23 @@ when focus returns until you release and press it again.
 
 Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
 the first wave at spawn, beside the pool, during repeated Arc Comet
-chains and on a swing toward the cliff. Each view warms up for 30 pairs
-and measures 120 pairs with animation enabled. Timings include CPU frame
+chains, on a swing toward the cliff, in a 24-enemy round and with Build
+open. Each view warms up for 30 pairs and measures 120 pairs. Timings include CPU frame
 preparation and a GPU drain per pair. They exclude image readback, validation,
 OpenXR, the compositor, encoding and streaming.
+
+Run `bun vr/run.mjs bench high --spectator` to compare the same 90 Hz
+synthetic sequence with the desktop window off and on. Leave the window
+visible. Each pass warms up for 120 pairs and measures 270. The desktop
+rate counts successful Windows draws. This test includes desktop rendering
+and transfer, but excludes SteamVR, OBS and streaming.
 
 ## PR evidence
 
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
+The spectator gallery shows six 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the

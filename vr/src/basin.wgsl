@@ -1,5 +1,5 @@
 struct Bot { at:vec4f, state:vec4f, mark:vec4f, joints:array<vec4f,96> }
-struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,9>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105> }
+struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,24>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105>, field:vec4f,titan:vec4f,sweep:vec4f }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var visibility:texture_2d<f32>;
 @group(0) @binding(2) var shade_map:texture_2d<f32>;
@@ -10,7 +10,9 @@ struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<
 @group(0) @binding(7) var lamplight:texture_2d<f32>;
 @group(0) @binding(8) var letters:texture_2d<f32>;
 @group(0) @binding(9) var panel:texture_2d<f32>;
-@group(0) @binding(10) var linear_sampler:sampler;
+@group(0) @binding(10) var storeArt:texture_2d<f32>;
+@group(0) @binding(11) var arsenalArt:texture_2d<f32>;
+@group(0) @binding(12) var linear_sampler:sampler;
 
 fn rotate(p:vec2f,a:f32)->vec2f{
     return mat2x2f(cos(a),sin(a),-sin(a),cos(a))*p;
@@ -77,7 +79,7 @@ struct Paint {
             // A segmented health strip beside the grip, clear of both sights.
             let pos=view.gun[3].xyz+axes*vec3f(point.x*14.-.098,point.y*.00013-.051,point.z*3.25);
             let clip=view.clip*vec4f(pos,1.);
-            return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(210.,view.combat.w),pos,point.xz*125.+.5,point);
+            return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(230.,view.combat.w),pos,point.xz*125.+.5,point);
         }
         // The mesh recoils about the grip. Aim and hit tests stay in the
         // sampled controller frame, with no camera movement.
@@ -315,7 +317,7 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
         let sky=skyPaint(normalize(p.world));
         return damageInk(sky*sky,normalize(p.world));
     }
-    if p.surface.x==210. {
+    if p.surface.x==230. {
         let q=vec2f(p.uv.x-.046*(p.uv.y-.5),p.uv.y);
         let edge=max(abs(q.x-.5)*2.,abs(q.y-.5)*2.);
         if edge>.969 {discard;}
@@ -332,6 +334,7 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
             bar=mix(bar,vec3f(1.),.78*view.combat.z+select(0.,.18,q.y>.64));
         }
         if q.y>.85 && q.x<.905 {bar=vec3f(1.,.53,.04);}
+        if q.y<.2 && u>=0. && u<view.gun[2].w {bar=vec3f(.015,.84,.98);}
         return vec4f(bar,1.);
     }
 
@@ -354,7 +357,7 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
             if height<0. {discard;}
             rgb=mix(vec3f(.53,.913,.974),vec3f(.98,1.,.976),1.-plate(height,.25,.022));
         }
-    }else if model<220. && model!=55. && model!=31. {
+    }else if model<225. && model!=55. && model!=31. {
         let sun=normalize(vec3f(-.78,-.54,1.));
         let l=dot(n,sun);
         let band=.7*plate(l,.16,.063)+.3*plate(l,.75,.075);
@@ -412,7 +415,7 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
                 rgb+=bounceLight(p.world,n,rgb)*(1.-smoothstep(70.,100.,d));
             }
         }
-        if model>=201. && model<210. {
+        if model>=201. && model<225. {
             let botState=view.bots[u32(model-201.)].state;
             let edge=1.-plate(abs(dot(n,gaze)),.237,.055);
             rgb+=vec3f(.26,.213,.161)*edge*plate(l,.19,.03);
@@ -437,6 +440,18 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
             let stroke=1.-smoothstep(.22,1.18,min(edges.x,min(edges.y,edges.z)));
             let weight=select(.79,.48,model==42.)*(1.-smoothstep(9.,42.,d));
             rgb=mix(rgb,vec3f(.043,.057,.081),stroke*weight);
+        }
+    }
+    if view.titan.w!=0. || view.field.w>0. {
+        let deck=model==135. || model==136. || model==137. || (model>=102. && model<=121.) ||
+            (model>=145. && model<=151.) || model==24. || model==28. || model==29. ||
+            model==87. || model==35. || model==56. || (model>=19. && model<=21.) || (model>=48. && model<=50.);
+        let floor=model== -1. || (water && p.surface.y==3.) || (deck && n.z>.7);
+        if floor && view.titan.w!=0. {rgb=titanFloor(p.world,rgb);}
+        if view.field.w>0. {
+            let o=Painted(p.world,p.local,vec3f(0.));
+            if floor {rgb=groundField(o,rgb);}
+            else if model>=14. && !water && model!=31. {rgb=fieldLight(o,rgb);}
         }
     }
     let lum=dot(rgb,vec3f(.299,.587,.114));

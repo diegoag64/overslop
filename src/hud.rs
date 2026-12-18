@@ -19,6 +19,8 @@ mod illustration;
 mod map;
 mod market;
 mod preferences;
+#[cfg(feature = "vr")]
+pub(crate) mod pause;
 mod threat;
 #[cfg(feature = "handheld")]
 pub(crate) mod touch;
@@ -225,6 +227,25 @@ impl Slab {
     }
 }
 
+#[cfg(feature = "vr")]
+pub(crate) fn vr_overlay(s: &State) -> Vec<[f32; 8]> {
+    let mut items = Vec::with_capacity(if s.choosing { 1200 } else { 100 });
+    let mut hud = Hud {
+        team: None,
+        items: &mut items,
+        scale: 1.,
+        origin: [0.; 2],
+        w: 1280.,
+        h: 900.,
+    };
+    if s.choosing {
+        hud.market(s);
+    } else {
+        hud.boss_warning(s, &s.horde.bots[0], 292.);
+    }
+    items.into_iter().map(Item::vr_sprite).collect()
+}
+
 struct Hud<'a> {
     team: Option<&'a crate::Team>,
     items: &'a mut Vec<Item>,
@@ -413,25 +434,28 @@ impl Hud<'_> {
             );
         }
         if let Some(bot) = boss {
-            let x = self.w * 0.5;
-            let (w, y, top) = boss_rows(self.w, panel_w);
-            self.titan_bar(s, bot, w, y, panel_w);
-            if let Some((attack, counter)) = crate::enemies::warning(s) {
-                let p = s.body;
-                // A countdown means the player's position is in the actual
-                // damage footprint. Moving out of it clears the clock.
-                let danger = s.horde.danger([p.x, p.y, p.z]);
-                let tint = if danger.is_some() { RED } else { GOLD };
-                let heading = if let Some((ticks, _)) = danger {
-                    let t = ticks.div_ceil(6);
-                    format!("{attack}    /    {}.{}S", t / 10, t % 10)
-                } else {
-                    attack.to_owned()
-                };
-                self.panel([x - 188., top, 376., 67.], Some((9., tint)));
-                self.fit(x, top + 8., 20., 334., tint, &heading);
-                self.fit(x, top + 35., 22., 334., WHITE, counter);
-            }
+            self.boss_warning(s, bot, panel_w);
+        }
+    }
+    fn boss_warning(&mut self, s: &State, bot: &crate::enemies::Bot, panel_w: f32) {
+        let x = self.w * 0.5;
+        let (w, y, top) = boss_rows(self.w, panel_w);
+        self.titan_bar(s, bot, w, y, panel_w);
+        if let Some((attack, counter)) = crate::enemies::warning(s) {
+            let p = s.body;
+            // A countdown means the player's position is in the actual
+            // damage footprint. Moving out of it clears the clock.
+            let danger = s.horde.danger([p.x, p.y, p.z]);
+            let tint = if danger.is_some() { RED } else { GOLD };
+            let heading = if let Some((ticks, _)) = danger {
+                let t = ticks.div_ceil(6);
+                format!("{attack}    /    {}.{}S", t / 10, t % 10)
+            } else {
+                attack.to_owned()
+            };
+            self.panel([x - 188., top, 376., 67.], Some((9., tint)));
+            self.fit(x, top + 8., 20., 334., tint, &heading);
+            self.fit(x, top + 35., 22., 334., WHITE, counter);
         }
     }
 

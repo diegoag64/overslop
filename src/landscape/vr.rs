@@ -1,6 +1,7 @@
 //! Static basin geometry shared with the independent Windows stereo client.
 use super::*;
 pub use crate::grapple::vr_grip;
+pub use crate::hud::pause::{PausePage, PauseSheet};
 pub use crate::render::prints::atmosphere;
 pub use crate::render::{enemy_palette, gloves};
 pub use crate::sim::vr::{Arsenal, Trace};
@@ -147,6 +148,30 @@ pub fn tick_in_view(
     )
 }
 
+/// Use the shared cast trajectories, terrain samples and boss warning footprints.
+pub fn attacks(s: &crate::State, mut emit: impl FnMut([f32; 3], [f32; 3], f32, f32, [f32; 2])) {
+    if s.cast.kind == 0 && s.horde.bots[0].kind < 12 {
+        return;
+    }
+    let mut sorted: [Vec<Item>; 32] = std::array::from_fn(|_| Vec::new());
+    crate::powers::draw(s, &mut sorted);
+    crate::enemies::draw_attacks(s, &mut sorted);
+    for item in sorted[30..].iter().flatten() {
+        let (model, at, size, angle) = item.placement();
+        emit(
+            at,
+            size,
+            angle,
+            if model == 31 { 0. } else { item.style() },
+            if model == 31 {
+                [item.style(), item.grade()[0]]
+            } else {
+                item.grade()
+            },
+        );
+    }
+}
+
 pub fn strike(
     head: [f32; 3],
     bot: &crate::enemies::Bot,
@@ -176,19 +201,22 @@ pub fn flight(bot: &crate::enemies::Bot) -> f32 {
     1. - bot.charge as f32 / travel as f32
 }
 
-// First-wave roster. The instance tag selects a slot in the shared pose table.
+// All regulars, bosses and the Court rig. The instance tag selects a slot in the shared pose table.
 pub fn enemies() -> impl Iterator<Item = Mesh> {
-    archive::field().take(6).enumerate().map(|(id, model)| {
-        let (vertices, indices) = model_data(&model.points(), &model.faces(), id, false);
-        let instances = (0..9)
-            .map(|i| [0., 0., 0., 0., 1., 1., 1., 201. + i as f32, 0., 0., 0.])
-            .collect();
-        Mesh {
-            vertices,
-            indices,
-            instances,
-        }
-    })
+    archive::field()
+        .enumerate()
+        .filter(|(id, _)| *id < 14 || *id == 60)
+        .map(|(id, model)| {
+            let (vertices, indices) = model_data(&model.points(), &model.faces(), id, false);
+            let instances = (0..crate::enemies::CAPACITY)
+                .map(|i| [0., 0., 0., 0., 1., 1., 1., 201. + i as f32, 0., 0., 0.])
+                .collect();
+            Mesh {
+                vertices,
+                indices,
+                instances,
+            }
+        })
 }
 
 /// Match the simulation slots. The starter has its own rig archive.

@@ -1,0 +1,249 @@
+//! Tracking-space version of the solo pause sheet. Picking and painting
+//! share the same slanted button edges and 1280 × 900 coordinates as Build.
+use super::*;
+
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub enum PausePage {
+    #[default]
+    Run,
+    Guide,
+    Restart,
+    End,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct PauseSheet {
+    pub page: PausePage,
+    pub row: usize,
+    pub pointer: Option<[f32; 2]>,
+    pub keys: [&'static str; 7],
+    pub frame: bool,
+    pub started: bool,
+}
+
+impl PauseSheet {
+    pub fn labels(&self) -> &'static [&'static str] {
+        match self.page {
+            PausePage::Run if self.started => {
+                &["RESUME", "OPTIONS", "CONTROLS", "RESTART RUN", "END RUN"]
+            }
+            PausePage::Run => &["RESUME", "OPTIONS", "CONTROLS", "START RUN"],
+            PausePage::Guide => &["BACK"],
+            PausePage::Restart => &["CANCEL", "RESTART RUN"],
+            PausePage::End => &["CANCEL", "END RUN"],
+        }
+    }
+    fn button(&self, row: usize) -> [f32; 4] {
+        match self.page {
+            PausePage::Run => [179., 270. + row as f32 * 86., 396., 68.],
+            PausePage::Guide => [474., 700., 332., 56.],
+            _ => [242. + row as f32 * 414., 534., 382., 74.],
+        }
+    }
+    pub fn hit(&self) -> Option<usize> {
+        let [x, y] = self.pointer?;
+        (0..self.labels().len()).find(|&row| {
+            let s = Slab::within(self.button(row));
+            let dy = y - s.y;
+            let dx = x - s.left_at(dy);
+            (0.0..=s.h).contains(&dy) && (0.0..=s.w).contains(&dx)
+        })
+    }
+    pub fn overlay(&self, s: &State) -> Vec<[f32; 8]> {
+        let mut items = Vec::with_capacity(560);
+        let mut hud = Hud {
+            team: None,
+            items: &mut items,
+            scale: 1.,
+            origin: [0.; 2],
+            w: 1280.,
+            h: 900.,
+        };
+        hud.shape([102., 35., 1076., 822.], INK, 0.96, 0, 0.);
+        hud.shape([102., 35., 1076., 9.], GOLD, 1., 0, 0.);
+        hud.shape([160., 772., 960., 3.], STEEL, 1., 0, 0.);
+        let back = if self.frame { "X" } else { "B" };
+        match self.page {
+            PausePage::Run => {
+                hud.title(
+                    66.,
+                    "OVERSLOP",
+                    "PAUSED",
+                    if s.in_court() {
+                        "HOLLOW COURT"
+                    } else {
+                        "ENDLESS ARENA"
+                    },
+                    GOLD,
+                );
+                hud.shape([599., 270., 510., 412.], NAVY, 1., 0, 0.);
+                hud.shape([599., 270., 8., 412.], CYAN, 1., 0, 0.);
+                let x = 854.;
+                let round = if self.started {
+                    format!("ROUND {}   /   {} KOS", s.wave, s.kills)
+                } else {
+                    "FREE ROAM".into()
+                };
+                hud.fit(x, 300., 34., 449., GOLD, &round);
+                hud.fit(
+                    x,
+                    353.,
+                    24.,
+                    410.,
+                    WHITE,
+                    &format!(
+                        "{} HP     {} SHIELD     {} CR",
+                        s.health, s.barrier, s.credits
+                    ),
+                );
+                hud.slab(660., 408., 388., 3., STEEL);
+                hud.centered(x, 441., 19., CYAN, "WEAPON    /    POWER");
+                hud.fit(
+                    x,
+                    477.,
+                    24.,
+                    404.,
+                    WHITE,
+                    &format!(
+                        "{}   /   {}",
+                        NAMES[s.weapon as usize], POWERS[s.power as usize]
+                    ),
+                );
+                hud.centered(x, 546., 19., CYAN, "MODS    /    DEFENSE");
+                let build = perks(s)
+                    .chain(
+                        s.defense
+                            .active()
+                            .map(|i| crate::build::defense::MODULES[i].name),
+                    )
+                    .collect::<Vec<_>>();
+                if build.is_empty() {
+                    hud.centered(x, 587., 22., COOL, "NONE EQUIPPED");
+                } else {
+                    for (i, line) in build.chunks(build.len().div_ceil(3)).enumerate() {
+                        hud.fit(
+                            x,
+                            575. + 27. * i as f32,
+                            20.,
+                            413.,
+                            WHITE,
+                            &line.join("   /   "),
+                        );
+                    }
+                }
+                hud.fit(
+                    640.,
+                    719.,
+                    22.,
+                    930.,
+                    GOLD,
+                    "LINK 3 DIFFERENT MOVES FOR OVERSLOP. KOS TRIGGER SHOCKWAVES.",
+                );
+            }
+            PausePage::Guide => {
+                hud.title(
+                    66.,
+                    "RUN PAUSED",
+                    "CONTROLS",
+                    "JUMP ALONG A WALL TO RUN. PUSH FORWARD AND HOLD JUMP TO CLIMB.",
+                    CYAN,
+                );
+                let [jump, sprint, next, prev, reload, slide, dodge] = self.keys;
+                for (i, (key, label)) in [
+                    ("L STICK", "MOVE"),
+                    (sprint, "SPRINT"),
+                    (jump, "JUMP / MANTLE"),
+                    (slide, "SLIDE"),
+                    (dodge, "DODGE"),
+                    ("L TRIGGER", "GRAPPLE"),
+                    ("R STICK L/R", "SNAP TURN"),
+                    ("RAISE LEFT", "RADAR"),
+                    ("R TRIGGER", "FIRE"),
+                    (reload, "RELOAD"),
+                    (next, "NEXT WEAPON"),
+                    (prev, "PREV WEAPON"),
+                    (if self.frame { "D-PAD UP" } else { "LEFT Y" }, "CAST POWER"),
+                    ("A", "START / BUILD"),
+                    ("R TRIGGER", "BUY IN BUILD"),
+                    (if self.frame { "D-PAD DOWN" } else { "LEFT X" }, "PAUSE"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let x = 170. + (i / 8) as f32 * 486.;
+                    let y = 273. + (i % 8) as f32 * 47.;
+                    hud.slab(x, y, 178., 37., NAVY);
+                    hud.fit(x + 89., y + 7., 21., 159., CYAN, &key.to_ascii_uppercase());
+                    hud.label(x + 193., y + 7., 21., WHITE, label);
+                }
+                hud.fit(
+                    640.,
+                    662.,
+                    21.,
+                    930.,
+                    GOLD,
+                    "HOLD THE GRAPPLE TO SWING. RELEASE TO COAST OR JUMP TO LAUNCH.",
+                );
+            }
+            PausePage::Restart | PausePage::End => {
+                let restart = self.page == PausePage::Restart;
+                hud.title(
+                    202.,
+                    "RUN PAUSED",
+                    if restart { "RESTART RUN?" } else { "END RUN?" },
+                    if restart {
+                        "RETURN TO SPAWN AND START ROUND 1."
+                    } else {
+                        "RETURN TO FREE ROAM AT BASIN SPAWN."
+                    },
+                    RED,
+                );
+                hud.fit(
+                    640.,
+                    427.,
+                    24.,
+                    924.,
+                    GOLD,
+                    "CURRENT PROGRESS, CREDITS AND UPGRADES WILL BE LOST.",
+                );
+            }
+        }
+        for (i, label) in self.labels().iter().enumerate() {
+            let [x, y, w, h] = self.button(i);
+            let selected = self.row == i;
+            let danger = matches!(self.page, PausePage::Restart | PausePage::End) && i == 1;
+            let accent = if danger { RED } else { GOLD };
+            hud.slab(
+                x - 4.,
+                y + 6.,
+                w,
+                h,
+                if selected { 0xA62630 } else { STEEL },
+            );
+            hud.slab(x, y, w, h, if selected { accent } else { NAVY });
+            hud.centered(
+                x + w * 0.5,
+                y + h * 0.5 - 14.,
+                28.,
+                if selected { INK } else { WHITE },
+                label,
+            );
+        }
+        hud.fit(
+            640.,
+            795.,
+            20.,
+            940.,
+            COOL,
+            &format!(
+                "R TRIGGER   SELECT       L STICK   MOVE       A   ACCEPT       {back}   BACK"
+            ),
+        );
+        if let Some([x, y]) = self.pointer {
+            hud.mark(x, y, 24., INK, 1);
+            hud.mark(x, y, 18., CYAN, 1);
+            hud.mark(x, y, 9., WHITE, 1);
+        }
+        items.into_iter().map(Item::vr_sprite).collect()
+    }
+}

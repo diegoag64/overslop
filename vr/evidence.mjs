@@ -49,6 +49,10 @@ const metrics = lines.filter(s => /^(district -?\d|[\w-]+ (feedback:|mean RGB di
 // Use only files emitted by this invocation, even if an older inspection
 // left extra PNGs in target/debug.
 const images = lines.map(s => basename(s)).filter(s => /^[a-z0-9-]+-[01]\.png$/.test(s));
+const spectator = lines.map(s => basename(s)).filter(s => /^spectator-[a-z-]+\.png$/.test(s));
+if (spectator.length !== 6)
+  throw Error("Incomplete spectator gallery; fix: inspect all six desktop camera poses");
+for (const name of spectator) copyFileSync(join(target, "debug", name), join(out, name));
 const poses = [...new Set(images.map(name => name.slice(0,-6)))];
 if (!poses.length || images.length !== poses.length * 2)
   throw Error("Missing stereo pair; fix: inspect both eye readbacks");
@@ -74,7 +78,7 @@ const desktop = JSON.parse(readFileSync(join(root,"target/inspect/report.json"),
 if (desktop.length !== 2) throw Error("Incomplete desktop inspection; fix: check ./game inspect");
 checkSource();
 const report = {
-  commit, captured: new Date().toISOString(), preset:"high", poses, result, tests, metrics, timings, desktop,
+  commit, captured: new Date().toISOString(), preset:"high", poses, spectator, result, tests, metrics, timings, desktop,
   build: "Windows PCVR build and OpenXR loader staging passed",
   scope: "Synthetic poses, Windows Vulkan, 64 mm eye separation. Validation enabled during inspection. Timings exclude readback, validation, OpenXR, encoding and streaming. No live headset measurements.",
 };
@@ -105,8 +109,17 @@ add("PCVR verification", [
   ...desktop.map(s => `### ${s.name} · tick ${s.ticks}\n\n![Desktop ${s.name}](./desktop-${s.name}.png)\n\n${details("Image metrics", [s.hash, JSON.stringify(s.metrics, null, 2)])}`),
 ].join("\n\n"), desktop.map(s => "desktop-" + s.name + ".png"));
 
+add("PCVR spectator", [
+  "The dedicated 2560 × 1440 desktop camera uses the same scene and tracked equipment as the headset.",
+  ...spectator.map(name => `![${name.slice(10,-4)}](./${name})`)
+].join("\n\n"), spectator);
+
 const groups = [
-  ["Controls and equipment", "controls graphics preview cancel radar", "Compare the bindings page, graphics preview, cancellation and launcher radar."],
+  ["Pause menu", "pause pause-aim pause-guide pause-restart cancel resume", "Pause the run, point at Controls, check the bindings, cancel a restart and an options edit, then resume."],
+  ["Build", "shop-mods shop-arsenal shop-aim shop-powers shop-hover shop-sale", "The right controller selects a tab and buys Fire Bomb while the run stays paused."],
+  ["Powers", "cast-gravity cast-fire cast-storm", "Gravity Bomb, Fire Bomb and Storm Grenade after impact."],
+  ["Later rounds", "round-5 round-20 round-21 round-30 round-warning", "The two Basin titans, the full 24-enemy roster and the Hollow Court."],
+  ["Controls and equipment", "controls graphics preview radar", "Compare the bindings page, graphics preview and launcher radar."],
   ["Grappling", "hook-gloves hook-idle hook-aim hook-cast hook-swing hook-release", "Compare gloves and equipment at the same pose, then follow the sight, attachment, swing and release."],
   ["Basin and water", "basin lean offset pool pool-shift animated", "Check the fence disparity, world-locked surfaces, pool stability during a 1 mm shift and waterfall motion."],
   ["District travel", "district-west district-east district-court district-return", "The same scene visits the west, east and closed Court gates before returning to spawn."],

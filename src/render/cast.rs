@@ -19,17 +19,24 @@ const LIBRARY: &[u8; 15 * RIG] = include_bytes!("../../assets/joints.bin");
 pub fn enemy_palette(
     b: &Bot,
     tick: u32,
+    round_age: u32,
     slot: usize,
     patches: &mut Vec<[f32; 11]>,
 ) -> (Vec<u8>, [f32; 3]) {
-    let mut item = contact::creature(b, b.kind as usize);
+    let id = if b.kind == 14 { 60 } else { b.kind as usize };
+    let mut item = contact::creature(b, id);
     let time = tick as f32 / 60. + slot as f32 * 0.529;
     let mut frame = Frame::default();
-    let poses = solve(b, item, time, 42.);
+    let age = if b.kind == 14 {
+        crate::arena::HANDOFF
+    } else {
+        round_age
+    } as f32;
+    let poses = solve(b, item, time, age);
     frame.palette(&mut item, &poses);
     shade(b, &poses, 1., &mut frame.shadows);
     patches.extend(frame.shadows.into_iter().map(super::prints::patch));
-    let p = strike_origin(b, b.kind as usize, &poses, time, 42.);
+    let p = strike_origin(b, id, &poses, time, age);
     (frame.matrices, [p.x, p.y, p.z])
 }
 

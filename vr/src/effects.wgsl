@@ -1,11 +1,30 @@
 // All billboards share one head basis, including their animation phase.
 // Only the final projection depends on the eye. World geometry can occlude
 // each fragment, while the effects themselves never write depth.
+struct Painted {world:vec3f,local:vec3f,params:vec3f}
+const inkColor=vec4f(.057,.077,.108,.94);
+fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
 @vertex fn ev(@location(0) point:vec3f,@location(1) face:u32,@location(2) paint:u32,
               @location(3) at:vec4f,@location(4) size:vec4f,@location(5) params:vec3f,
               @location(6) hull:u32)->Paint {
     let q=point.xz;
     let kind=size.w;
+    if kind==320. || kind==322. {
+        let uv=q*vec2f(.5,-.5)+.5;
+        var xy=at.xy+uv*at.zw;
+        if size.z==3. {xy.x-=uv.y*at.w*params.x;}
+        else if params.x!=0. {xy=at.xy+at.zw*.5+rotate((uv-.5)*at.zw,params.x);}
+        if size.z>=32. && size.z<128. {xy.x+=(.5-uv.y)*at.w*.119;}
+        let panel=view.offhand;
+        var pos=panel[3].xyz+panel[3].w*((xy.x-640.)*panel[0].xyz+(450.-xy.y)*panel[1].xyz);
+        if kind==322. {
+            pos=view.head[3].xyz+view.head[2].xyz*2.2
+                +.0032*((xy.x-640.)*view.head[0].xyz+(505.-xy.y)*view.head[1].xyz);
+        }
+        var clip=view.clip*vec4f(pos,1.);
+        clip.z=clip.w*.96;
+        return Paint(clip,size.yzz,pos,vec2f(kind,size.x),params,uv,pos);
+    }
     let head=view.eye.xyz+toWorld(view.head[3].xyz);
     let right=toWorld(view.head[0].xyz);
     let up=toWorld(view.head[1].xyz);
@@ -17,6 +36,31 @@
     var uv=q;
     var data=params;
     var offset=vec2f(0.);
+    if kind==321. {
+        let shape=params.x;
+        let h=q.y*.5+.5;
+        if shape>=43. {
+            let delta=head.xy-at.xy;
+            let axis=normalize(vec2f(-delta.y,delta.x)+vec2f(.00001));
+            let shift=q.x*min(size.x,.154*length(delta))+h*at.w;
+            pos+=vec3f(axis*shift,h*size.y+size.z)*smoothstep(.6,3.4,length(delta));
+        }else if shape==42. {
+            pos+=vec3f(cos(at.w)*q.x,-sin(at.w)*q.x,q.y)*size.x;
+        }else if shape==36. {
+            let delta=size.xyz-at.xyz;
+            let side=normalize(cross(delta,head-at.xyz)+vec3f(.00001));
+            let width=min(at.w,.012*max(0.,min(depth,dot(size.xyz-head,forward))))*mix(1.,params.z,h);
+            pos=mix(at.xyz,size.xyz,h)+(side*q.x+normalize(delta+vec3f(.00001))*q.y*.61)*width;
+        }else{
+            let limit=array<f32,13>(.37,.37,.225,.126,.26,.045,.096,.091,.032,.164,.056,.132,.096);
+            var r=min(size.x,max(.01,depth*limit[u32(shape-30.)]));
+            if shape<=31. && params.z<16. {r*=smoothstep(4.,10.,params.z);}
+            if shape==33. {
+                pos+=right*q.x*r+vec3f(0.,0.,(q.y+1.)*r-.075);
+            }else{pos+=(right*q.x+up*q.y)*r;}
+        }
+        return Paint(project(pos-view.eye.xyz,1.),params,pos,vec2f(kind,shape),params,q,vec3f(q.x*.5,0.,h));
+    }
     if kind==300. {
         let delta=size.xyz-at.xyz;
         let v=cross(delta,head-at.xyz);
@@ -73,9 +117,9 @@
         pos+=offset.x*right+offset.y*up;
         return Paint(project(pos-view.eye.xyz,1.),attr,pos,vec2f(kind,size.z),data,q,at.xyz);
     }else if kind==313. {
-        offset=vec2f(0.,.098)+q*vec2f(.059,.014);
+        offset=vec2f(0.,.109)+q*vec2f(.084,.025);
     }else if kind==314. {
-        offset=vec2f(0.,.098)+(q*vec2f(24.,27.)+vec2f(size.y,0.))*.00045;
+        offset=vec2f(0.,select(.119,.099,size.z>.5))+(q*vec2f(24.,27.)+vec2f(size.y,0.))*select(.00039,.00034,size.z>.5);
         let cell=vec2f(size.x%16.,floor(size.x/16.));
         uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
     }else if kind==317. {
@@ -102,7 +146,7 @@
         }else{
             let hint=size.z>.5;
             let line=select(.074,-.12,hint);
-            offset=vec2f(0.,line)+(q*vec2f(24.,27.)+vec2f(size.y,0.))*select(.0042,.0023,hint);
+            offset=vec2f(0.,line)+(q*vec2f(24.,27.)+vec2f(size.y,0.))*select(.0038,.0021,hint);
             let cell=vec2f(size.x%16.,floor(size.x/16.));
             uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
         }
@@ -133,7 +177,7 @@ fn radar(q:vec2f)->vec4f{
         let head=view.eye.xyz+toWorld(view.head[3].xyz);
         let f=toWorld(view.head[2].xyz).xy;
         let dir=f/max(.001,length(f));
-        for(var i=0u;i<9u;i++){
+        for(var i=0u;i<24u;i++){
             if view.bots[i].state.x==0.{continue;}
             let delta=view.bots[i].at.xy-head.xy;
             let p=vec2f(dot(delta,vec2f(dir.y,-dir.x)),dot(delta,dir))/max(36.,length(delta)*1.22);
@@ -151,6 +195,14 @@ fn radar(q:vec2f)->vec4f{
 @fragment fn ef(p:Paint)->@location(0) vec4f{
     let kind=p.surface.x;
     let t=p.surface.y;
+    if kind==321. {
+        let color=powerPaint(Painted(p.world,p.local,vec3f(t,round(p.color.y),p.color.z)));
+        return vec4f(color.rgb*color.rgb,color.a);
+    }
+    if kind==320. || kind==322. {
+        let paint=printLabel(Overlay(p.clip,p.uv,vec4f(t,p.color.x,round(p.color.y),0.)));
+        return vec4f(paint.rgb*paint.rgb,paint.a);
+    }
     let q=p.uv;
     let ink=vec3f(.049,.046,.108);
     let gold=vec3f(1.,.764,.117);

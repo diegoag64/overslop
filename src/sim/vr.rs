@@ -1,12 +1,18 @@
-//! Base-tier arsenal for the standalone stereo preview.
+//! Stereo input adapter. The run, shop and weapon rules belong to the shared simulation.
 use super::*;
 
+#[derive(Clone)]
 pub struct Arsenal(Box<State>);
 
 impl Default for Arsenal {
     fn default() -> Self {
         let mut state = Box::<State>::default();
         state.tier = [1; 8];
+        state.inventory = 0xff;
+        // Activate adds the wave number. Keep the preview's first spawn seed (1).
+        state.seed = 0;
+        state.wait = 0;
+        state.restock();
         state.equip(4);
         Self(state)
     }
@@ -21,6 +27,109 @@ pub struct Trace {
 }
 
 impl Arsenal {
+    pub fn state(&self) -> &State {
+        &self.0
+    }
+    pub fn state_mut(&mut self) -> &mut State {
+        &mut self.0
+    }
+
+    pub fn exit_court(&mut self) -> Motion {
+        self.0.leave_court();
+        self.0.body
+    }
+    pub fn begin(&mut self, body: Motion) {
+        self.0.body = body;
+        self.0.activate(&[[body.x, body.y, body.z]]);
+    }
+
+    pub fn browse(&mut self, toggle: bool, pointer: Option<[f32; 2]>, click: bool) {
+        let s = &mut self.0;
+        s.shop.pointer = pointer.is_some();
+        if let Some(xy) = pointer {
+            s.shop.cursor = xy;
+        }
+        let mut pad = Pad::default().pack();
+        pad.pressed = if toggle {
+            crate::controls::button("build")
+        } else if click {
+            crate::controls::button("fire")
+        } else {
+            0
+        };
+        s.shop_input(Pad::unpack(pad));
+    }
+    pub fn overlay(&self) -> Vec<[f32; 8]> {
+        crate::hud::vr_overlay(&self.0)
+    }
+
+    // Keep head and controller tracking live through a Court transfer. Never
+    // drive the headset along the cinematic camera path.
+    pub fn advance(
+        &mut self,
+        body: Motion,
+        look: [f32; 3],
+        cast: bool,
+        launch: ([f32; 3], [f32; 3]),
+    ) -> Option<Motion> {
+        let s = &mut self.0;
+        let prev = s.body;
+        s.body = body;
+        s.yaw = look[0].atan2(look[1]);
+        s.pitch = look[2].clamp(-1., 1.).asin();
+        s.time = s.time.wrapping_add(1);
+        s.round_age = s.round_age.saturating_add(1);
+        s.events = 0;
+        if body.grounded && !prev.grounded && prev.vz < -4. {
+            s.events |= 4;
+        }
+        if body.dodging() && !prev.dodging() {
+            s.events |= 2;
+        }
+        if body.tether.is_some() && prev.tether.is_none() {
+            s.events |= 16;
+        }
+        if body.mode() == "SLIDE" && prev.mode() != "SLIDE" {
+            s.events |= 32;
+        }
+        s.link_motion(prev);
+        crate::powers::tick_from(s, cast, Some(launch));
+        s.advance_defense([prev.x, prev.y]);
+        s.apply_mods(prev.mode() == "WALL RUN");
+        if s.wait > 0 {
+            s.wait -= 1;
+            if s.wait == 65 && arena::royal(s.wave) {
+                s.leave_court();
+                return Some(s.body);
+            }
+            if s.wait == 0 {
+                s.activate(&[[body.x, body.y, body.z]]);
+                if s.gate != 0 {
+                    while s.gate != 0 {
+                        s.cross_gate();
+                    }
+                    return Some(s.body);
+                }
+            }
+        }
+        None
+    }
+    pub fn fields(&self) -> [[f32; 4]; 3] {
+        let [titan, sweep] = self.0.horde.imprint();
+        [crate::powers::uniform(&self.0), titan, sweep]
+    }
+    pub fn finish(&mut self, before: &Horde, damage: u32) -> bool {
+        let s = &mut self.0;
+        s.take_damage(damage);
+        if s.horde.remaining() < before.remaining() {
+            s.settle(before);
+            if s.horde.remaining() == 0 && s.health > 0 {
+                s.clear_round();
+                return true;
+            }
+        }
+        false
+    }
     pub fn id(&self) -> usize {
         self.0.weapon as usize
     }
@@ -45,8 +154,7 @@ impl Arsenal {
     }
     pub fn tick(&mut self, fire: bool, reload: bool) -> bool {
         let s = &mut self.0;
-        s.flash = s.flash.saturating_add(1);
-        s.cooldown = s.cooldown.saturating_sub(1);
+        s.age();
         s.weapon_tick(fire, reload, false, false)
     }
 
@@ -59,17 +167,21 @@ impl Arsenal {
         at: [f32; 3],
         dir: [f32; 3],
     ) -> Trace {
+        std::mem::swap(&mut self.0.horde, horde);
+        let result = self.shoot(body, at, dir);
+        std::mem::swap(&mut self.0.horde, horde);
+        result
+    }
+    pub fn shoot(&mut self, body: Motion, at: [f32; 3], dir: [f32; 3]) -> Trace {
         let s = &mut self.0;
         s.body = body;
         use crate::arsenal::Impact;
         let mut trace = Trace::default();
-        std::mem::swap(&mut s.horde, horde);
         s.attack_from(at, dir, |_, event| match event {
             Impact::Direct(slot, pos, _) => trace.impacts.push((slot, pos)),
             Impact::Wall(pos) => trace.wall = Some(pos),
             Impact::Blast(pos, radius) => trace.blast = Some((pos, radius)),
         });
-        std::mem::swap(&mut s.horde, horde);
         trace.chain = s.arc;
         trace
     }

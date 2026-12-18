@@ -9,6 +9,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     gpu.register_manifest(BUNDLE)?;
     let mut pair = synthetic();
     let original = basin.menu.quality;
+    let mut desktop = spectator::Renderer::new(std::env::var_os("EXACT_VK_VALIDATE").is_some())?;
     let mut previous: Option<[Vec<u8>; 2]> = None;
     let mut spawn = None;
     for (step, label) in [
@@ -25,10 +26,15 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "wave",
         "flight",
         "attack",
+        "pause",
+        "pause-aim",
+        "pause-guide",
+        "pause-restart",
         "graphics",
         "preview",
         "controls",
         "cancel",
+        "resume",
         "animated",
         "range",
         "contact",
@@ -54,6 +60,20 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "district-east",
         "district-court",
         "district-return",
+        "shop-mods",
+        "shop-arsenal",
+        "shop-aim",
+        "shop-powers",
+        "shop-hover",
+        "shop-sale",
+        "cast-gravity",
+        "cast-fire",
+        "cast-storm",
+        "round-5",
+        "round-20",
+        "round-21",
+        "round-30",
+        "round-warning",
     ]
     .into_iter()
     .enumerate()
@@ -167,23 +187,60 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 return Err("no incoming damage; fix: check enemy pursuit".into());
             }
         }
-        if matches!(label, "graphics" | "preview" | "controls" | "cancel") {
+        if label.starts_with("pause")
+            || matches!(
+                label,
+                "graphics" | "preview" | "controls" | "cancel" | "resume"
+            )
+        {
+            use host::input::XrButton as Button;
             let left = &mut pair.input.hands[0];
             left.active = true;
             left.tracked = true;
             left.grip.position.x = -0.23;
             left.grip.position.y = -0.48;
             left.grip.position.z = -0.39;
-            left.buttons = if label == "graphics" {
-                host::input::XrButton::Primary.bit()
-            } else {
-                0
-            };
+            left.buttons = 0;
             pair.input.hands[1].tracked = true;
             pair.input.hands[1].stick.x = 0.;
             pair.input.hands[0].stick.x = 0.;
+            let mut edge = |input: &mut host::input::XrInput, button| {
+                input.hands[1].buttons = button;
+                basin
+                    .pause
+                    .update(input, true, pair.focus_epoch, true, &mut basin.menu);
+                input.hands[1].buttons = 0;
+            };
+            if label == "pause" {
+                edge(&mut pair.input, 0);
+                pair.input.hands[0].buttons = Button::Primary.bit();
+            }
+            if matches!(label, "pause-restart" | "graphics") {
+                edge(&mut pair.input, 0);
+                edge(&mut pair.input, Button::Secondary.bit());
+                edge(&mut pair.input, 0);
+            }
+            if matches!(
+                label,
+                "pause-aim" | "pause-guide" | "pause-restart" | "graphics"
+            ) {
+                let y = match label {
+                    "graphics" => 390.,
+                    "pause-restart" => 562.,
+                    _ => 476.,
+                };
+                aim_board(&mut pair.input.hands[1], 236., y);
+                if label != "pause-aim" {
+                    pair.input.hands[1].buttons = Button::Trigger.bit();
+                }
+            }
+            if label == "resume" {
+                edge(&mut pair.input, 0);
+                pair.input.hands[1].buttons = Button::Secondary.bit();
+                pair.input.hands[1].aim = Default::default();
+            }
             if label == "preview" {
-                basin.menu.update(&pair.input, true);
+                edge(&mut pair.input, 0);
                 pair.input.hands[0].stick.x = -1.;
             }
             if label == "controls" {
@@ -214,7 +271,15 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             }
         }
         if label == "clear" {
-            basin.player.combat.horde = Default::default();
+            let run = &mut basin.player.combat;
+            let before = run.horde;
+            run.horde.bots[0].hp = 0;
+            if !run.arsenal.finish(&before, 0) || run.round_pay != 39 {
+                return Err(
+                    "missing round rewards; fix: settle the last kill before the clear prompt"
+                        .into(),
+                );
+            }
         }
         if label == "down" {
             basin.player.combat.health = 0;
@@ -308,8 +373,117 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label == "animated" {
             basin.inspection_time = 1.5;
         }
+        if label.starts_with("shop-") {
+            use host::input::XrButton;
+            pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 8 * 16_666_667);
+            let right = &mut pair.input.hands[1];
+            right.tracked = true;
+            right.active = true;
+            if label == "shop-mods" {
+                basin.player.combat.start(&basin.player.body);
+                basin
+                    .player
+                    .update(&pair.input, true, pair.focus_epoch, pair.time.as_nanos());
+            }
+            let right = &mut pair.input.hands[1];
+            let (x, y, buttons) = match label {
+                "shop-mods" => (640., 450., XrButton::Primary.bit()),
+                "shop-arsenal" => (640., 185., XrButton::Trigger.bit()),
+                "shop-aim" => (1030., 185., 0),
+                "shop-powers" => (1030., 185., XrButton::Trigger.bit()),
+                "shop-hover" => (640., 600., 0),
+                _ => (640., 600., XrButton::Trigger.bit()),
+            };
+            aim_board(right, x, y);
+            right.buttons = buttons;
+        }
+        if label.starts_with("cast-") || label.starts_with("round-") {
+            basin.player = Default::default();
+            pair.input.hands = Default::default();
+            let body = &mut basin.player.body;
+            let run = &mut basin.player.combat;
+            run.start(body);
+            if let Some(n) = label.strip_prefix("round-") {
+                let wave: u32 = if n == "warning" { 5 } else { n.parse()? };
+                run.horde = Default::default();
+                run.wave = wave - 1;
+                run.wait = 1;
+                run.step(body);
+                if let Some(target) = run.transfer.take() {
+                    *body = target;
+                }
+                for _ in 0..35 {
+                    run.step(body);
+                }
+                if n == "warning" {
+                    for _ in 0..600 {
+                        run.step(body);
+                        let [_, titan, sweep] = run.arsenal.fields();
+                        if titan[3] != 0. && sweep[3] >= -26. {
+                            break;
+                        }
+                    }
+                    if run.arsenal.fields()[1][3] == 0. {
+                        return Err(
+                            "missing titan warning; fix: advance through the first windup".into(),
+                        );
+                    }
+                }
+                if run.wave != wave || !run.active() || (wave == 21 && run.horde.remaining() != 24)
+                {
+                    return Err(
+                        "wrong wave roster; fix: check shared activation and Court transfer".into(),
+                    );
+                }
+            } else {
+                let id = match label {
+                    "cast-gravity" => 1,
+                    "cast-fire" => 2,
+                    _ => 3,
+                };
+                run.power = id;
+                run.power_tier[id as usize] = 1;
+                run.pending_power = true;
+                run.launcher = Some(([-0.25, 0.5, body.eye() - 0.15], [0., 0.973, -0.23]));
+                for _ in 0..100 {
+                    run.step(body);
+                    if run.cast.impact == if id == 3 { 4 } else { 16 } {
+                        break;
+                    }
+                }
+                if run.cast.impact == 0 {
+                    return Err("missing power field; fix: release the equipped power".into());
+                }
+            }
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if matches!(
+            label,
+            "fire" | "pause" | "graphics" | "hook-swing" | "shop-arsenal" | "round-warning"
+        ) {
+            let shot = spectator::Snapshot::capture(basin, &pair);
+            let mut pixels = desktop.render(shot)?.to_vec();
+            // The desktop attachment is BGRA, PNG expects RGBA.
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            let [width, height] = spectator::SIZE;
+            let path = std::env::current_exe()?.with_file_name(format!("spectator-{label}.png"));
+            let mut png = png::Encoder::new(std::fs::File::create(&path)?, width, height);
+            png.set_color(png::ColorType::Rgba);
+            png.write_header()?.write_image_data(&pixels)?;
+            println!("{}", path.display());
+        }
+        if label.starts_with("shop-") {
+            let run = &basin.player.combat;
+            if !run.choosing
+                || run.paint() != paused
+                || (label == "shop-sale" && (run.power != 2 || run.credits != 15))
+            {
+                return Err("incorrect Build transaction; fix: check pause, laser picking and trigger edges".into());
+            }
+        }
         if label.starts_with("hook-") {
             let attached = matches!(label, "hook-cast" | "hook-swing");
             if basin.player.body.tether.is_some() != attached {
@@ -333,6 +507,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                         && cues.contains(&"break")
                         && pulses.len() == 2
                 }
+                "graphics" => cues.contains(&"sleeve") && pulses.len() == 1,
                 _ => cues.is_empty() && pulses.is_empty(),
             };
             println!(
@@ -355,6 +530,25 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 || basin.player.combat.paint() != paused
             {
                 return Err("invalid graphics preview; fix: pause combat during edits and restore settings on B".into());
+            }
+        }
+        if label.starts_with("pause") || matches!(label, "cancel" | "resume") {
+            use rogue_shooter_exact::vr::PausePage;
+            let page = match label {
+                "pause-guide" => PausePage::Guide,
+                "pause-restart" => PausePage::Restart,
+                _ => PausePage::Run,
+            };
+            let sheet = basin.pause.board.pause;
+            if basin.pause.open != (label != "resume")
+                || basin.player.combat.paint() != paused
+                || (label != "resume" && !sheet.is_some_and(|s| s.page == page))
+                || (label == "pause-aim" && !sheet.is_some_and(|s| s.hit() == Some(2)))
+            {
+                return Err(format!(
+                    "bad pause action at {label}; fix: verify menu edges and controller picking"
+                )
+                .into());
             }
         }
         if label == "contact" && basin.player.combat.horde.remaining() != 1 {
@@ -387,8 +581,13 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             }
         }
         if extra.is_none()
+            && !label.starts_with("pause")
+            && label != "resume"
             && !label.starts_with("hook-")
             && !label.starts_with("district-")
+            && !label.starts_with("shop-")
+            && !label.starts_with("cast-")
+            && !label.starts_with("round-")
             && label != "reload"
             && !label.starts_with("pool")
             && !matches!(
@@ -542,6 +741,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             }
         }
     }
+    desktop.close()?;
     let messages = gpu.close_with_validation_messages()?;
     if !messages.is_empty() {
         return Err(format!("{messages:?}; fix: resolve Vulkan validation messages").into());
@@ -638,6 +838,155 @@ pub fn cliff_pose(left: &mut host::input::XrController) {
     q.w = c * v;
 }
 
+#[test]
+fn pause_does_not_open_options_or_erase_momentum() {
+    use host::input::XrButton as Button;
+    let mut basin = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for h in &mut pair.input.hands {
+        h.active = true;
+        h.tracked = true;
+    }
+    basin.frames(&pair, false).unwrap();
+    basin.player.combat.start(&basin.player.body);
+    basin.player.body.vx = 3.;
+    pair.input.hands[0].buttons = Button::Primary.bit();
+    let tick = basin.player.tick;
+    for n in 1..=3 {
+        pair.time = xr::Time::from_nanos(n * 16_666_667);
+        basin.frames(&pair, false).unwrap();
+        pair.input.hands[0].buttons = 0;
+        assert!(
+            !basin.menu.open,
+            "pause must open the run menu before options"
+        );
+        assert_eq!(basin.player.tick, tick);
+        assert_eq!(basin.player.body.vx, 3.);
+    }
+    pair.input.hands[1].buttons = Button::Primary.bit();
+    basin.frames(&pair, false).unwrap();
+    pair.time = xr::Time::from_nanos(66_666_668);
+    basin.frames(&pair, false).unwrap();
+    assert!(!basin.player.combat.choosing);
+    assert!(basin.player.tick > tick);
+}
+
+#[test]
+fn restart_and_end_require_a_fresh_confirmation_and_keep_preferences() {
+    use host::input::XrButton as Button;
+    use rogue_shooter_exact::vr::PausePage;
+    let mut basin = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for h in &mut pair.input.hands {
+        h.active = true;
+        h.tracked = true;
+    }
+    basin.menu.gloves = true;
+    basin.menu.bindings.change(0, 1, Default::default());
+    let bindings = basin.menu.bindings;
+    let mut frame = |b: &mut Basin, left, right, x, y, focus| {
+        pair.input.hands[0].buttons = left;
+        pair.input.hands[1].buttons = right;
+        aim_board(&mut pair.input.hands[1], x, y);
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 11_111_111);
+        pair.focused = focus;
+        b.frames(&pair, false).unwrap();
+    };
+    let trigger = Button::Trigger.bit();
+    let menu = Button::Menu.bit();
+    basin.player.combat.start(&basin.player.body);
+    for (y, page) in [(562., PausePage::Restart), (648., PausePage::End)] {
+        frame(&mut basin, 0, 0, 640., 450., true);
+        basin.player.body.x = 42.;
+        basin.player.combat.wave = 13;
+        basin.player.combat.credits = 513;
+        basin.player.combat.power = 2;
+        basin.player.combat.health = 31;
+        frame(&mut basin, menu, 0, 340., y, true);
+        frame(&mut basin, 0, 0, 340., y, true);
+        frame(&mut basin, 0, trigger, 340., y, true);
+        assert_eq!(basin.pause.board.pause.unwrap().page, page);
+        // Sweeping over Confirm or recovering focus while held cannot erase a run.
+        for focused in [true, false, true, true] {
+            frame(&mut basin, 0, trigger, 851., 566., focused);
+            assert!(basin.pause.open);
+            assert_eq!(basin.player.combat.credits, 513);
+        }
+        frame(&mut basin, 0, 0, 851., 566., true);
+        frame(&mut basin, 0, trigger, 851., 566., true);
+        assert!(!basin.pause.open);
+        assert_eq!(
+            basin.player.body.x,
+            rogue_shooter_exact::motion::Motion::default().x
+        );
+        assert_eq!(basin.player.combat.started, page == PausePage::Restart);
+        assert_eq!(basin.player.combat.health, 100);
+        assert_eq!(basin.player.combat.power, 0);
+        assert_eq!(
+            basin.player.combat.credits,
+            rogue_shooter_exact::State::default().credits
+        );
+        assert!(basin.menu.gloves);
+        assert_eq!(basin.player.controls.bindings, bindings);
+        if page == PausePage::Restart {
+            assert_eq!(basin.player.combat.wave, 1);
+            assert_eq!(basin.player.combat.horde.remaining(), 9);
+            let ammo = basin.player.combat.arsenal.ammo();
+            frame(&mut basin, 0, trigger, 851., 566., true);
+            assert_eq!(basin.player.combat.arsenal.ammo(), ammo);
+        }
+    }
+}
+
+#[test]
+fn pause_from_build_preserves_the_tab_and_consumes_the_resume_trigger() {
+    use host::input::XrButton as Button;
+    let mut basin = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for h in &mut pair.input.hands {
+        h.active = true;
+        h.tracked = true;
+    }
+    basin.player.combat.start(&basin.player.body);
+    let mut tick = |b: &mut Basin, l, r| {
+        pair.input.hands[0].buttons = l;
+        pair.input.hands[1].buttons = r;
+        aim_board(&mut pair.input.hands[1], 324., 304.);
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 11_111_111);
+        b.frames(&pair, false).unwrap();
+    };
+    tick(&mut basin, 0, 0);
+    tick(&mut basin, 0, Button::Primary.bit());
+    assert!(basin.player.combat.choosing);
+    basin.player.combat.shop.tab = 2;
+    tick(&mut basin, Button::Menu.bit(), 0);
+    assert!(basin.pause.open);
+    tick(&mut basin, 0, 0);
+    tick(&mut basin, 0, Button::Trigger.bit());
+    assert!(!basin.pause.open);
+    tick(&mut basin, 0, Button::Trigger.bit());
+    assert!(basin.player.combat.choosing);
+    assert_eq!(basin.player.combat.shop.tab, 2);
+    assert_eq!(basin.player.combat.credits, 100);
+    assert_eq!(basin.player.combat.power, 0);
+}
+
+fn aim_board(right: &mut host::input::XrController, x: f32, y: f32) {
+    // Point from one natural grip position. A tilted ray must hit
+    // the same card in both eyes, including the outer tabs.
+    right.aim.position.x = 0.24;
+    right.aim.position.y = -0.22;
+    right.aim.position.z = -0.32;
+    let dx: f32 = (x - 640.) * 2.5 / 1280. - 0.24;
+    let dy: f32 = (450. - y) * 2.5 / 1280. + 0.22;
+    let (s, c) = (-0.5 * dx.atan2(1.13)).sin_cos();
+    let (u, v) = (0.5 * dy.atan2(dx.hypot(1.13))).sin_cos();
+    let q = &mut right.aim.rotation;
+    q.x = c * u;
+    q.y = s * v;
+    q.z = -s * u;
+    q.w = c * v;
+}
 fn synthetic() -> StereoFrame {
     let mut pair = StereoFrame {
         focus_epoch: 1,
@@ -685,8 +1034,23 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
     pair.input.hands[1].grip.position.y = -0.24;
     pair.input.hands[1].grip.position.z = -0.43;
     basin.player.combat.start(&basin.player.body);
-    for (index, label) in ["spawn", "pool", "combat", "swing"].into_iter().enumerate() {
-        if index == 1 {
+    let compare = std::env::args().nth(3).as_deref() == Some("--spectator");
+    let scenes: &[&str] = if compare {
+        &["off", "on"]
+    } else {
+        &["spawn", "pool", "combat", "swing", "horde", "build"]
+    };
+    let (warmup, count) = if compare { (120, 270) } else { (30, 120) };
+    let mut output = spectator::Output::default();
+    for (index, &label) in scenes.iter().enumerate() {
+        if compare {
+            basin.player = Default::default();
+            basin.player.combat.start(&basin.player.body);
+            basin.menu.spectator = label == "on";
+            basin.previous = None;
+            basin.scene_time = 0;
+        }
+        if label == "pool" {
             let body = &mut basin.player.body;
             body.x = -14.;
             body.y = 14.;
@@ -709,9 +1073,26 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             cliff_pose(&mut pair.input.hands[0]);
             pair.input.hands[1].buttons = 0;
         }
+        if label == "horde" {
+            basin.player = Default::default();
+            let run = &mut basin.player.combat;
+            run.start(&basin.player.body);
+            run.wave = 20;
+            run.wait = 1;
+            run.step(&basin.player.body);
+            pair.input = synthetic().input;
+            pair.input.hands[1].active = true;
+            pair.input.hands[1].tracked = true;
+        }
+        if label == "build" {
+            pair.input.hands[1].buttons = host::input::XrButton::Primary.bit();
+        }
         let mut samples = Vec::new();
-        for frame in 0..150 {
-            let i = index as i64 * 150 + frame;
+        let mut begin = std::time::Instant::now();
+        let mut presented = 0;
+        let total = warmup + count;
+        for frame in 0..total {
+            let i = index as i64 * total + frame;
             pair.time = xr::Time::from_nanos(i * 11_111_111);
             pair.submissions = [
                 SubmissionId(i as u64 * 2 + 1),
@@ -738,7 +1119,14 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
                 pair.input.hands[0].buttons = host::input::XrButton::Trigger.bit();
             }
             let start = std::time::Instant::now();
+            if frame == warmup {
+                begin = start;
+                presented = output.presented();
+            }
             let frames = basin.frames(&pair, false)?;
+            if compare {
+                output.update(basin, &pair);
+            }
             if label == "swing" && frame == 60 && basin.player.body.tether.is_none() {
                 return Err("no swing in benchmark; fix: check the scripted cliff cast".into());
             }
@@ -753,9 +1141,24 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
                     _ => {}
                 }
             }
-            if frame >= 30 {
+            if frame >= warmup {
                 samples.push(start.elapsed().as_secs_f64() * 1000.);
             }
+            if compare {
+                let period = std::time::Duration::from_nanos(11_111_111);
+                let n = if frame < warmup {
+                    frame + 1
+                } else {
+                    frame - warmup + 1
+                };
+                std::thread::sleep(
+                    (begin + period * n as u32)
+                        .saturating_duration_since(std::time::Instant::now()),
+                );
+            }
+        }
+        if label == "build" && !basin.player.combat.choosing {
+            return Err("Build is closed; fix: open Build before measuring the sheet".into());
         }
         if label == "combat"
             && !basin
@@ -770,7 +1173,22 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             );
         }
         samples.sort_by(f64::total_cmp);
-        println!("{label} offscreen stereo, 2048x2048 per eye, 30 warmup + 120 pairs, validation off: median {:.2} ms, p95 {:.2} ms",samples[59],samples[113]);
+        if compare {
+            let seconds = begin.elapsed().as_secs_f64();
+            let delivered = output.presented().saturating_sub(presented);
+            if (label == "on") != (delivered > 0) || delivered as f64 > seconds * 60. + 2. {
+                return Err(
+                    "unexpected desktop cadence; fix: check spectator toggle, window and frame cap"
+                        .into(),
+                );
+            }
+            println!(
+                "Spectator {label}, {:.1} fps desktop, {} stereo pairs over {seconds:.2} s",
+                delivered as f64 / seconds,
+                count
+            );
+        }
+        println!("{label} offscreen stereo, 2048x2048 per eye, {warmup} warmup + {count} pairs, validation off: median {:.2} ms, p95 {:.2} ms",samples[samples.len()/2-1],samples[(samples.len()*95).div_ceil(100)-1]);
     }
     gpu.close_with_validation_messages()?;
     Ok(())

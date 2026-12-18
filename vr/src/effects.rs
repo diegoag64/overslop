@@ -5,7 +5,7 @@ use super::{
     player::View,
 };
 use rogue_shooter_exact::{
-    arsenal::{FANG, NAMES, STOCK},
+    arsenal::{FANG, NAMES},
     enemies::Bot,
     vr,
 };
@@ -13,8 +13,9 @@ type Point = [f32; 3];
 const ZERO: Point = [0.; 3];
 pub const CAPACITY: usize = 8192;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Effects(Vec<Shot>);
+#[derive(Clone)]
 struct Shot {
     start: Point,
     end: Point,
@@ -25,6 +26,7 @@ struct Shot {
     chain: [Option<Point>; 3],
     contacts: Vec<Contact>,
 }
+#[derive(Clone)]
 struct Contact {
     pos: Point,
     damage: u32,
@@ -389,6 +391,13 @@ pub fn instances(
             }
         });
     }
+    vr::attacks(combat, |at, size, angle, style, [a, b]| {
+        if style == 0. {
+            out.line(at, size, a, b as u32, 1.);
+        } else {
+            out.push(321., at, angle, size, [style, a, b]);
+        }
+    });
     for shot in &combat.effects.0 {
         out.shot(shot);
     }
@@ -402,9 +411,9 @@ pub fn instances(
         } else if gun.reload() > 0 {
             "RELOAD".to_string()
         } else {
-            format!("{} / {}", gun.ammo(), STOCK[id])
+            format!("{} / {}", gun.ammo(), combat.capacity())
         };
-        let low = f32::from(id != FANG && gun.ammo() * 4 <= STOCK[id] && gun.reload() == 0);
+        let low = f32::from(id != FANG && gun.ammo() * 4 <= combat.capacity() && gun.reload() == 0);
         out.push(315., ZERO, low, ZERO, ZERO);
         out.text(ZERO, low, NAMES[id], 316., 0.);
         out.text(ZERO, low, &label, 316., 1.);
@@ -419,9 +428,23 @@ pub fn instances(
             .hypot(wrist[2] - head[2]);
         if d > 0.29 {
             out.push(305., wrist, 0., ZERO, ZERO);
-            let kills = super::combat::SLOTS.saturating_sub(combat.horde.remaining() as usize);
+            let status = format!("R{}  {} CR", combat.wave, combat.credits);
             out.push(313., wrist, 0., ZERO, ZERO);
-            out.text(wrist, 0., &format!("{kills} KILLS"), 314., 0.);
+            out.text(wrist, 0., &status, 314., 0.);
+            let power = match combat.power {
+                1 => "GRAVITY",
+                2 => "FIRE",
+                3 => "STORM",
+                _ => "A BUILD",
+            };
+            let info = if combat.power == 0 {
+                format!("{} KO  {power}", combat.kills)
+            } else if combat.deploy > 0 {
+                format!("{power}  {}S", combat.deploy.div_ceil(60))
+            } else {
+                format!("{power}  READY")
+            };
+            out.text(wrist, 0., &info, 314., 1.);
         }
     }
     if !menu && combat.started && !combat.active() {
@@ -430,11 +453,38 @@ pub fn instances(
         out.text(
             head,
             0.,
-            if won { "WAVE CLEAR" } else { "KNOCKED OUT" },
+            if won { "ROUND CLEAR" } else { "KNOCKED OUT" },
             310.,
             0.,
         );
-        out.text(head, 0., "A  PLAY AGAIN", 310., 1.);
+        let hint = if won {
+            format!(
+                "+{} CR   A BUILD   {}S",
+                combat.round_pay,
+                combat.wait.div_ceil(60)
+            )
+        } else {
+            "A  PLAY AGAIN".into()
+        };
+        out.text(head, 0., &hint, 310., 1.);
+    }
+    let boss = &combat.horde.bots[0];
+    if view.board.is_some() || (!menu && combat.running() && boss.hp > 0 && boss.kind >= 12) {
+        let kind = if view.board.is_some() { 320. } else { 322. };
+        let overlay = if let Some(sheet) = view.board.and_then(|board| board.pause) {
+            sheet.overlay(combat)
+        } else {
+            combat.arsenal.overlay()
+        };
+        for [x, y, w, h, color, alpha, shape, angle] in overlay {
+            out.push(kind, [x, y, w], h, [color, alpha, shape], [angle, 0., 0.]);
+        }
+    }
+    if let Some(board) = view.board {
+        if let Some([a, b]) = board.beam {
+            let [start, end] = [a, b].map(|[x, y, z]| basin(x, y, z));
+            out.line(start, end, 0.002, 0x38f6ff, 0.75);
+        }
     }
     assert!(
         out.0.len() <= CAPACITY * 44,

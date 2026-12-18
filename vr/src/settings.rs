@@ -54,14 +54,23 @@ impl Quality {
 }
 
 const HANDS: usize = LABELS.len();
-const MIX_START: usize = HANDS + 1;
+const SPECTATOR: usize = HANDS + 1;
+const MIX_START: usize = SPECTATOR + 1;
 const MIX_LABELS: [&str; 3] = ["Effects", "Music", "Haptics"];
 const LEVELS: [&str; 5] = ["Off", "25%", "50%", "75%", "100%"];
 const DEFAULT_MIX: [u8; 3] = [3, 2, 3];
 
 // Preserve the six graphics bytes in existing installs. Preset changes
 // never touch the independent effects, music and vibration levels.
-fn decode(data: &[u8]) -> Option<(Quality, [u8; 3], bool, Bindings)> {
+fn decode(data: &[u8]) -> Option<(Quality, [u8; 3], bool, Bindings, bool)> {
+    let (data, spectator) = if data.len() == 10 + ACTIONS.len() + 1 {
+        match data.split_last()? {
+            (&flag @ 0..=1, bytes) => (bytes, flag == 1),
+            _ => return None,
+        }
+    } else {
+        (data, false)
+    };
     let (data, bindings) = if data.len() > 10 {
         (&data[..10], Bindings::decode(&data[10..])?)
     } else {
@@ -77,9 +86,12 @@ fn decode(data: &[u8]) -> Option<(Quality, [u8; 3], bool, Bindings)> {
     levels
         .iter()
         .all(|&v| v < 5)
-        .then_some((q, levels, gloves, bindings))
+        .then_some((q, levels, gloves, bindings, spectator))
 }
+#[derive(Clone)]
 pub struct Menu {
+    pub spectator: bool,
+    saved_spectator: bool,
     pub frame: bool,
     pub bindings: Bindings,
     saved_bindings: Bindings,
@@ -105,11 +117,11 @@ impl Menu {
             .then(|| std::env::var_os("LOCALAPPDATA"))
             .flatten()
             .map(|dir| PathBuf::from(dir).join("Overslop/pcvr-v1.bin"));
-        let (stored, levels, gloves, bindings) = file
+        let (stored, levels, gloves, bindings, spectator) = file
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|d| decode(&d))
-            .unwrap_or((PRESETS[2], DEFAULT_MIX, false, Bindings::default()));
+            .unwrap_or((PRESETS[2], DEFAULT_MIX, false, Bindings::default(), false));
         let quality = if let Some(name) = preset {
             PRESETS[NAMES
                 .iter()
@@ -121,6 +133,8 @@ impl Menu {
         println!("PCVR graphics: {}", quality.name());
         Ok(Self {
             bindings,
+            spectator,
+            saved_spectator: spectator,
             saved_bindings: bindings,
             row_bindings: bindings,
             frame: true,
@@ -140,8 +154,34 @@ impl Menu {
             held: true,
         })
     }
+    pub fn spectator_enabled(&self) -> bool {
+        if self.open {
+            self.saved_spectator
+        } else {
+            self.spectator
+        }
+    }
+    pub fn close_spectator(&mut self) {
+        self.spectator = false;
+        self.saved_spectator = false;
+        self.dirty = true;
+    }
+    pub fn begin(&mut self) {
+        self.open = true;
+        self.controls = false;
+        self.row = 0;
+        self.saved = self.quality;
+        self.saved_levels = self.levels;
+        self.saved_gloves = self.gloves;
+        self.saved_spectator = self.spectator;
+        self.saved_bindings = self.bindings;
+        self.row_bindings = self.bindings;
+        self.page_ready = false;
+        self.dirty = true;
+        self.neutral = false;
+        self.held = true;
+    }
     pub fn update(&mut self, input: &XrInput, focused: bool) {
-        self.dirty = false;
         let [l, r] = input.hands;
         if !focused || !input.head_tracked {
             self.held = true;
@@ -161,6 +201,7 @@ impl Menu {
                 self.quality = self.saved;
                 self.levels = self.saved_levels;
                 self.gloves = self.saved_gloves;
+                self.spectator = self.saved_spectator;
                 self.bindings = self.saved_bindings;
             } else if let Some(path) = &self.file {
                 if let Err(e) = std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| {
@@ -171,6 +212,7 @@ impl Menu {
                             &self.levels,
                             &[u8::from(self.gloves)],
                             self.bindings.bytes(),
+                            &[u8::from(self.spectator)],
                         ]
                         .concat(),
                     )
@@ -183,15 +225,7 @@ impl Menu {
             }
             self.open = false;
         } else if press && toggle {
-            self.open = true;
-            self.saved = self.quality;
-            self.saved_levels = self.levels;
-            self.saved_gloves = self.gloves;
-            self.saved_bindings = self.bindings;
-            self.row_bindings = self.bindings;
-            self.page_ready = false;
-            self.dirty = true;
-            self.neutral = false;
+            self.begin();
         } else if self.open {
             if !right || r.stick.x.abs() < 0.32 {
                 self.page_ready = right;
@@ -232,7 +266,9 @@ impl Menu {
                             .change(self.row, x.signum() as i32, self.row_bindings);
                     }
                 } else {
-                    if self.row == HANDS {
+                    if self.row == SPECTATOR {
+                        self.spectator = !self.spectator;
+                    } else if self.row == HANDS {
                         self.gloves = !self.gloves;
                     } else if self.row < HANDS {
                         self.quality.change(self.row, x.signum() as i32);
@@ -263,19 +299,23 @@ impl Menu {
         } else {
             LABELS
                 .into_iter()
-                .chain(["Hands"])
+                .chain(["Hands", "Spectator"])
                 .chain(MIX_LABELS)
                 .collect()
         };
         for (i, label) in rows.into_iter().enumerate() {
-            let y = 73 + i * 53 + if i >= HANDS { 6 } else { 0 };
+            let y = if self.controls {
+                73 + i * 53
+            } else {
+                66 + i * 50
+            };
             let selected = i == self.row;
             let ink = [20, 26, 49, 255];
             canvas.rect(
                 38,
                 y,
                 948,
-                50,
+                if self.controls { 50 } else { 48 },
                 if selected { gold } else { [35, 47, 76, 255] },
             );
             canvas.text(64, y, label, if selected { ink } else { white });
@@ -287,6 +327,12 @@ impl Menu {
                 }
             } else if i == 0 {
                 self.quality.name()
+            } else if i == SPECTATOR {
+                if self.spectator {
+                    "1440p 60"
+                } else {
+                    "Off"
+                }
             } else if i == HANDS {
                 if self.gloves {
                     "Gloves"
@@ -306,18 +352,17 @@ impl Menu {
             );
         }
         if self.controls {
-            canvas.text(55, 404, "USED BUTTONS SWAP ACTIONS", green);
+            canvas.text(55, 510, "USED BUTTONS SWAP ACTIONS", green);
             for (i, (label, value)) in [
-                ("Fire / grapple", "R / L trigger"),
-                ("Start / replay", "A"),
-                ("Move / turn", "L / R stick"),
-                ("Settings", if self.frame { "D-pad down" } else { "Left X" }),
+                ("Start / Build", "A"),
+                ("Cast power", if self.frame { "D-pad up" } else { "Left Y" }),
+                ("Pause", if self.frame { "D-pad down" } else { "Left X" }),
             ]
             .into_iter()
             .enumerate()
             {
-                canvas.text(64, 458 + 49 * i, label, white);
-                canvas.text(548, 458 + 49 * i, value, green);
+                canvas.text(64, 550 + 38 * i, label, white);
+                canvas.text(548, 550 + 38 * i, value, green);
             }
         }
         canvas.rect(38, 668, 948, 3, [60, 80, 107, 255]);
@@ -368,6 +413,49 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spectator_waits_for_save_and_can_be_closed_independently() {
+        let mut menu = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for hand in &mut input.hands {
+            hand.active = true;
+            hand.tracked = true;
+        }
+        for save in [false, true] {
+            input.hands[1].buttons = 0;
+            menu.update(&input, true);
+            input.hands[0].buttons = Button::Primary.bit();
+            menu.update(&input, true);
+            input.hands[0].buttons = 0;
+            for _ in menu.row..SPECTATOR {
+                input.hands[0].stick.y = 0.;
+                menu.update(&input, true);
+                input.hands[0].stick.y = -1.;
+                menu.update(&input, true);
+            }
+            input.hands[0].stick.y = 0.;
+            menu.update(&input, true);
+            input.hands[0].stick.x = 1.;
+            menu.update(&input, true);
+            input.hands[0].stick.x = 0.;
+            assert!(menu.spectator && !menu.spectator_enabled());
+            input.hands[1].buttons = if save {
+                Button::Primary
+            } else {
+                Button::Secondary
+            }
+            .bit();
+            menu.update(&input, true);
+            assert!(!menu.open);
+            assert_eq!(menu.spectator_enabled(), save);
+        }
+        menu.close_spectator();
+        assert!(!menu.spectator_enabled());
+    }
+
     #[test]
     fn equipment_is_default_and_switching_to_gloves_can_be_cancelled() {
         let mut menu = Menu::load(false, None).unwrap();
@@ -455,6 +543,23 @@ mod tests {
         assert_eq!(menu.quality.name(), "custom");
     }
     #[test]
+    fn spectator_setting_keeps_previous_bindings() {
+        let mut data = [
+            &PRESETS[2].0[..],
+            &DEFAULT_MIX,
+            &[0],
+            Bindings::default().bytes(),
+        ]
+        .concat();
+        data.push(1);
+        assert_eq!(
+            decode(&data),
+            Some((PRESETS[2], DEFAULT_MIX, false, Bindings::default(), true))
+        );
+        *data.last_mut().unwrap() = 2;
+        assert!(decode(&data).is_none());
+    }
+    #[test]
     fn haptics_cancel_and_presets_are_independent() {
         let mut menu = Menu::load(false, None).unwrap();
         let mut input = XrInput {
@@ -486,17 +591,28 @@ mod tests {
     fn preserves_old_files_and_validates_levels() {
         let old = PRESETS[3].0;
         let keys = Bindings::default();
-        assert_eq!(decode(&old), Some((PRESETS[3], DEFAULT_MIX, false, keys)));
+        assert_eq!(
+            decode(&old),
+            Some((PRESETS[3], DEFAULT_MIX, false, keys, false))
+        );
         let mut data = [&old[..], &[0, 2, 4]].concat();
-        assert_eq!(decode(&data), Some((PRESETS[3], [0, 2, 4], false, keys)));
+        assert_eq!(
+            decode(&data),
+            Some((PRESETS[3], [0, 2, 4], false, keys, false))
+        );
         data.push(1);
-        assert_eq!(decode(&data), Some((PRESETS[3], [0, 2, 4], true, keys)));
+        assert_eq!(
+            decode(&data),
+            Some((PRESETS[3], [0, 2, 4], true, keys, false))
+        );
+        let legacy = Bindings::decode(&[6, 1, 2, 3, 4]).unwrap();
+        assert_eq!(legacy.bytes(), &[6, 1, 2, 3, 4, 0, 5]);
         let mut edited = keys;
         edited.change(0, 1, keys);
         let mut extended = [data.as_slice(), edited.bytes()].concat();
         assert_eq!(
             decode(&extended),
-            Some((PRESETS[3], [0, 2, 4], true, edited))
+            Some((PRESETS[3], [0, 2, 4], true, edited, false))
         );
         extended[10] = extended[11];
         assert!(decode(&extended).is_none());
@@ -537,7 +653,7 @@ mod tests {
             input.hands[0].stick.x = 1.;
             menu.update(&input, true);
         }
-        assert_eq!(menu.bindings.bytes(), &[2, 1, 0, 3, 4]);
+        assert_eq!(menu.bindings.bytes(), &[2, 1, 0, 3, 4, 5, 6]);
         input.hands[1].buttons = Button::Secondary.bit();
         menu.update(&input, true);
         assert!(!menu.open && menu.bindings == Bindings::default());

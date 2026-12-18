@@ -7,8 +7,11 @@ mod feedback;
 mod inspect;
 mod launcher;
 mod layout;
+mod pause;
 mod player;
 mod settings;
+mod shop;
+mod spectator;
 #[cfg(test)]
 mod travel;
 use exact_gpu_device::*;
@@ -21,9 +24,12 @@ struct Basin {
     key: ShaderKey,
     player: player::Player,
     first: bool,
+    pause: pause::Pause,
     menu: settings::Menu,
-    start: Option<i64>,
+    previous: Option<i64>,
+    scene_time: i64,
     inspection_time: f32,
+    last_view: Option<(player::View, f32)>,
 }
 impl Basin {
     fn new() -> Result<Self> {
@@ -34,34 +40,76 @@ impl Basin {
             key: shaders[0].reflection.key,
             player,
             first: true,
+            pause: Default::default(),
             menu: settings::Menu::load(
                 std::env::args().nth(1).as_deref() == Some("--pcvr"),
-                std::env::args().nth(2),
+                if cfg!(test) {
+                    None
+                } else {
+                    std::env::args().nth(2)
+                },
             )?,
-            start: None,
+            previous: None,
+            scene_time: 0,
             inspection_time: 0.,
+            last_view: None,
         })
     }
     fn frames(&mut self, pair: &StereoFrame, readback: bool) -> Result<[Frame; 2]> {
-        let was_open = self.menu.open;
+        let was_open = self.pause.open;
         let old_levels = self.menu.levels;
-        self.menu.update(&pair.input, pair.focused);
+        let action = self.pause.update(
+            &pair.input,
+            pair.focused,
+            pair.focus_epoch,
+            self.player.combat.started,
+            &mut self.menu,
+        );
+        if matches!(action, pause::Action::Restart | pause::Action::End) {
+            self.player = Default::default();
+            self.scene_time = 0;
+            if action == pause::Action::Restart {
+                self.player.combat.start(&self.player.body);
+            }
+        }
         self.player.controls.bindings = self.menu.bindings;
         let now = pair.time.as_nanos();
-        let elapsed = now - *self.start.get_or_insert(now);
+        let previous = self.previous.replace(now).unwrap_or(now);
+        if !self.player.combat.choosing && !was_open && !self.pause.open && pair.focused {
+            self.scene_time += now.saturating_sub(previous).clamp(0, 100_000_000);
+        }
         let tm = if readback {
             self.inspection_time
         } else {
-            elapsed as f32 * 1e-9
+            self.scene_time as f32 * 1e-9
         };
         let p = pair.input.head;
         let head = [p.right(), p.up(), p.forward(), p.position].map(|v| [v.x, v.y, v.z, 0.]);
-        let view = self.player.update(
-            &pair.input,
-            pair.focused && !was_open && !self.menu.open,
-            pair.focus_epoch,
-            pair.time.as_nanos(),
-        );
+        let view = if was_open || self.pause.open {
+            let mut view = self.player.paused(&pair.input, pair.focus_epoch, now);
+            if self.pause.open && !self.menu.open {
+                view.board = Some(self.pause.board);
+            } else if action == pause::Action::Resume && self.player.combat.choosing {
+                view.board = Some(self.player.resume_build(&pair.input));
+            }
+            if action != pause::Action::None {
+                self.player.feedback.play(
+                    if action == pause::Action::Restart {
+                        "deploy"
+                    } else {
+                        "sleeve"
+                    },
+                    None,
+                    0.65,
+                    1.,
+                );
+                self.player.feedback.pulse(1, 0.24, 24);
+            }
+            view
+        } else {
+            self.player
+                .update(&pair.input, pair.focused, pair.focus_epoch, now)
+        };
         if self.menu.open
             && pair.focused
             && pair.input.head_tracked
@@ -86,7 +134,7 @@ impl Basin {
         let mut combat = self.player.combat.paint();
         // Preview the actual colours even if the player opened the menu
         // mid-hit or after a defeat. The simulation stays untouched.
-        if self.menu.open {
+        if self.pause.open || self.player.combat.choosing {
             combat.data[..16].fill(0);
         }
         self.scene.fx = effects::instances(
@@ -94,7 +142,7 @@ impl Basin {
             &combat,
             &view,
             &pair.input,
-            self.menu.open,
+            self.pause.open || self.player.combat.choosing,
             &self.scene.shadows,
         );
         let frames = std::array::from_fn(|i| {
@@ -116,6 +164,8 @@ impl Basin {
             self.scene.uploaded();
         }
         self.first = false;
+        self.last_view = Some((view, tm));
+        self.menu.dirty = false;
         Ok(frames)
     }
 }
@@ -135,6 +185,7 @@ fn main() -> Result<()> {
             let profiles = headset.frame_controllers();
             headset.register_manifest(BUNDLE)?;
             let output = audio::Output::open();
+            let mut spectator = spectator::Output::default();
             headset.run_with_focus(
                 |focused| {
                     if !focused {
@@ -153,6 +204,7 @@ fn main() -> Result<()> {
                         .as_ref()
                         .is_some_and(|p| p.active().contains(&true));
                     let frames = basin.frames(&pair, false)?;
+                    spectator.update(&mut basin, &pair);
                     if pair.focused && pair.input.head_tracked {
                         let feedback = &basin.player.feedback;
                         feedback.vibrate(&pair.input, basin.menu.levels[2], haptic);
@@ -160,7 +212,7 @@ fn main() -> Result<()> {
                             Some(basin.player.listener(
                                 &pair.input,
                                 basin.menu.levels,
-                                basin.menu.open,
+                                basin.pause.open || basin.player.combat.choosing,
                             )),
                             &feedback.sounds,
                         );

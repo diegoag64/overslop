@@ -913,7 +913,9 @@ dependencies = [
 name = "overslop-vr"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "cpal",
+ "exact-game-core",
  "exact-game-quest-vulkan",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -921,6 +923,7 @@ dependencies = [
  "openxr",
  "png",
  "rogue-shooter-exact",
+ "windows-sys",
 ]
 
 [[package]]
