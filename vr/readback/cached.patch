@@ -1,0 +1,595 @@
+diff --git a/vr/src/basin.wgsl b/vr/src/basin.wgsl
+--- a/vr/src/basin.wgsl
++++ b/vr/src/basin.wgsl
+@@ -460,3 +460,18 @@
+     rgb=mix(rgb,vec3f(.9,.855,.84),haze);
+     return damageInk(rgb*rgb,-gaze);
+ }
++
++// Sample the resolved sRGB scene in linear light before the BGRA readback.
++@group(0) @binding(13) var preview_image: texture_2d<f32>;
++@group(0) @binding(14) var preview_sampler: sampler;
++struct PreviewVertex {
++    @builtin(position) clip: vec4f,
++    @location(0) uv: vec2f,
++}
++@vertex fn pv(@builtin(vertex_index) i: u32) -> PreviewVertex {
++    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
++    return PreviewVertex(vec4f(uv * vec2f(2., -2.) + vec2f(-1., 1.), 0., 1.), uv);
++}
++@fragment fn pf(v: PreviewVertex) -> @location(0) vec4f {
++    return textureSample(preview_image, preview_sampler, v.uv);
++}
+diff --git a/vr/bake/src/main.rs b/vr/bake/src/main.rs
+--- a/vr/bake/src/main.rs
++++ b/vr/bake/src/main.rs
+@@ -61,7 +61,7 @@
+                 .replace("game.", "view."),
+         );
+     }
+-    let shader = exact_gpu_bake::bake_vulkan(&source, &[&layout::vertices()], &validator)?;
++    let shader = exact_gpu_bake::bake_vulkan(&source, &[&layout::vertices(), &[]], &validator)?;
+     let path = std::env::args_os()
+         .nth(1)
+         .expect("fix: provide output path");
+diff --git a/vr/src/draw.rs b/vr/src/draw.rs
+--- a/vr/src/draw.rs
++++ b/vr/src/draw.rs
+@@ -712,3 +712,135 @@
+     Frame { commands, bytes }
+ }
+ const HELD: usize = 8 + 4; // arsenal, health strip, both gloves and launcher
++
++// The spectator device owns a single scene (view 0). Keep the sampler,
++// pipeline and scene binding across resizes. Retire only the output.
++pub fn preview(frame: &mut Frame, size: [u32; 2], previous: &mut Option<([u32; 2], u32)>) {
++    let commands = &mut frame.commands;
++    assert!(matches!(commands.pop(), Some(Present { .. })));
++    let format = Format::Bgra8UnormSrgb;
++    let id = match *previous {
++        None => {
++            let offset = frame.bytes.len() as u32;
++            frame.bytes.extend(b"pvpf");
++            commands.extend([
++                CreateSampler(
++                    h(1),
++                    SamplerDesc {
++                        address: AddressMode::ClampToEdge,
++                        mag: Filter::Linear,
++                        min: Filter::Linear,
++                        mipmap: Filter::Nearest,
++                        compare: None,
++                    },
++                ),
++                CreateBindGroupLayout(
++                    h(1),
++                    vec![
++                        BindingLayout {
++                            binding: 13,
++                            visibility: Stages::Fragment,
++                            kind: BindingKind::Texture,
++                        },
++                        BindingLayout {
++                            binding: 14,
++                            visibility: Stages::Fragment,
++                            kind: BindingKind::Sampler,
++                        },
++                    ],
++                ),
++                CreateBindGroup(
++                    h(1),
++                    h(1),
++                    vec![
++                        Binding {
++                            binding: 13,
++                            resource: BindingResource::Texture(h(0)),
++                        },
++                        Binding {
++                            binding: 14,
++                            resource: BindingResource::Sampler(h(1)),
++                        },
++                    ],
++                ),
++                CreatePipelineLayout(h(1), vec![h(1)]),
++                CreateRenderPipeline(
++                    h(6),
++                    PipelineDesc {
++                        layout: h(1),
++                        shader: h(0),
++                        vertex_entry: ByteRange { offset, length: 2 },
++                        fragment_entry: Some(ByteRange {
++                            offset: offset + 2,
++                            length: 2,
++                        }),
++                        vertices: vec![],
++                        targets: vec![ColorTarget {
++                            format,
++                            blend: None,
++                            write_mask: 15,
++                        }],
++                        depth: None,
++                        topology: Topology::TriangleList,
++                        strip_index: None,
++                        samples: SampleCount::One,
++                        cull: Cull::None,
++                        front: FrontFace::Ccw,
++                    },
++                ),
++            ]);
++            19
++        }
++        Some((old, id)) if old != size => {
++            commands.extend([
++                Destroy(Kind::TextureView, h(id)),
++                Destroy(Kind::Texture, h(id)),
++            ]);
++            id + 1
++        }
++        Some((_, id)) => id,
++    };
++    if *previous != Some((size, id)) {
++        let [width, height] = size;
++        commands.extend([
++            CreateTexture(
++                h(id),
++                TextureDesc {
++                    size: Size { width, height },
++                    format,
++                    usage: TextureUsage::RENDER_ATTACHMENT
++                        | TextureUsage::COPY_SRC
++                        | TextureUsage::TEXTURE_BINDING,
++                    samples: SampleCount::One,
++                    layers: 0,
++                },
++            ),
++            CreateTextureView(h(id), h(id)),
++        ]);
++        *previous = Some((size, id));
++    }
++    commands.extend([
++        BeginRenderPass(PassDesc {
++            pass: 1,
++            reads: vec![h(0)],
++            depth: None,
++            colors: vec![ColorAttachment {
++                view: h(id),
++                resolve: None,
++                store: Store::Store,
++                load: ColorLoad::Clear([Scalar::new(0.); 4]),
++            }],
++        }),
++        SetPipeline(h(6)),
++        SetBindGroup(0, h(1)),
++        Draw(Span { start: 0, end: 3 }, Span { start: 0, end: 1 }),
++        EndRenderPass,
++        ReadTexture {
++            texture: h(id),
++            into: 0,
++        },
++        Present {
++            target: PresentTarget::SharedTexture(h(id)),
++        },
++    ]);
++}
+diff --git a/vr/src/spectator.rs b/vr/src/spectator.rs
+--- a/vr/src/spectator.rs
++++ b/vr/src/spectator.rs
+@@ -1,6 +1,5 @@
+ //! Recordable PC view. The desktop consumes the latest completed simulation
+ //! state. It never ticks gameplay, submits XR layers or waits on the XR queue.
+-mod target;
+ mod window;
+ use super::{combat::Combat, draw, effects, player::View, settings::Menu, Basin, Result, BUNDLE};
+ use exact_game_core::math::{Pose, Quat, Vec3};
+@@ -75,37 +74,28 @@
+
+ pub(super) struct Renderer {
+     scene: draw::Scene,
+-    // Drop the borrowed image before its device, including on early return.
+-    target: target::Target,
++    preview: Option<([u32; 2], u32)>,
+     gpu: VulkanDevice,
+     id: u64,
+     camera: Stabilizer,
+ }
+ impl Renderer {
+-    pub fn new(validate: bool, output: [u32; 2]) -> Result<Self> {
++    pub fn new(validate: bool) -> Result<Self> {
+         let mut gpu = if validate {
+             VulkanDevice::with_validation(Default::default())?
+         } else {
+-            VulkanDevice::new(Default::default())?
++            VulkanDevice::for_readback(Default::default())?
+         };
+         gpu.register_manifest(BUNDLE)?;
+         Ok(Self {
+             scene: draw::Scene::new(),
+-            // SAFETY: the device stays on this worker and outlives target.
+-            target: unsafe { target::Target::new(&gpu, output)? },
++            preview: None,
+             gpu,
+             id: 0,
+             camera: Stabilizer::default(),
+         })
+     }
+-    pub fn render(&mut self, mut shot: Snapshot, output: [u32; 2]) -> Result<&[u8]> {
+-        // Keep the scene at 1440p. Exact's linear presentation sampler fits
+-        // it to the client pixels in the existing GPU pass, before readback.
+-        if self.target.size != output {
+-            // SAFETY: the device stays on this worker and outlives every
+-            // target. Each successful render drains its borrowed image.
+-            self.target = unsafe { target::Target::new(&self.gpu, output)? };
+-        }
++    pub fn render(&mut self, mut shot: Snapshot, output: [u32; 2]) -> Result<Vec<u8>> {
+         let p = shot.input.head;
+         let mut pose = self.camera.sample(
+             Pose {
+@@ -154,7 +144,7 @@
+         // A settings edit may fall between desktop frames.
+         shot.menu.dirty = shot.menu.open;
+         let first = self.id == 0;
+-        let frame = draw::frame(
++        let mut frame = draw::frame(
+             &self.scene,
+             shot.key,
+             camera,
+@@ -170,21 +160,28 @@
+         if first {
+             self.scene.uploaded();
+         }
++        draw::preview(&mut frame, output, &mut self.preview);
+         self.id += 1;
+-        let pixels = self
+-            .target
+-            .render(&mut self.gpu, SubmissionId(self.id), &frame)?;
++        self.gpu.submit(SubmissionId(self.id), &frame);
++        self.gpu.drain_images()?;
++        let mut pixels = None;
+         for reply in self.gpu.poll() {
+             match reply.body {
++                ReplyBody::Readback {
++                    id: 0,
++                    width,
++                    height,
++                    format: Format::Bgra8UnormSrgb,
++                    bytes,
++                } if [width, height] == output => pixels = Some(bytes),
+                 ReplyBody::Refused(r) => return Err(r.reason.into()),
+                 ReplyBody::Fault { reason, .. } => return Err(reason.into()),
+                 _ => {}
+             }
+         }
+-        Ok(pixels)
++        pixels.ok_or_else(|| "missing desktop pixels; fix: read the full BGRA preview".into())
+     }
+     pub fn close(self) -> Result<()> {
+-        drop(self.target);
+         let messages = self.gpu.close_with_validation_messages()?;
+         if !messages.is_empty() {
+             return Err(
+@@ -205,10 +202,7 @@
+
+ fn run(feed: &Feed) -> Result<()> {
+     let mut window = window::Window::new()?;
+-    let mut renderer = Renderer::new(
+-        std::env::var_os("EXACT_VK_VALIDATE").is_some(),
+-        window.output_size(),
+-    )?;
++    let mut renderer = Renderer::new(std::env::var_os("EXACT_VK_VALIDATE").is_some())?;
+     let mut next = Instant::now();
+     while !feed.stop.load(Ordering::Relaxed) && window.pump() {
+         let minimized = window.minimized();
+diff --git a/vr/src/spectator/window.rs b/vr/src/spectator/window.rs
+--- a/vr/src/spectator/window.rs
++++ b/vr/src/spectator/window.rs
+@@ -119,13 +119,12 @@
+         let [w, h] = fit(rect);
+         [w.min(3840), h.min(2160)]
+     }
+-    pub fn show(&mut self, pixels: &[u8], size: [u32; 2]) -> Result<bool> {
++    pub fn show(&mut self, pixels: Vec<u8>, size: [u32; 2]) -> Result<bool> {
+         if pixels.len() != (size[0] * size[1] * 4) as usize {
+             return Err("wrong spectator buffer size; fix: supply a full BGRA frame".into());
+         }
+         let first = self.last.is_empty();
+-        self.last.clear();
+-        self.last.extend_from_slice(pixels);
++        self.last = pixels;
+         self.last_size = size;
+         if first {
+             // SAFETY: show the owned window without taking focus from SteamVR.
+diff --git a/vr/src/inspect.rs b/vr/src/inspect.rs
+--- a/vr/src/inspect.rs
++++ b/vr/src/inspect.rs
+@@ -9,10 +9,7 @@
+     gpu.register_manifest(BUNDLE)?;
+     let mut pair = synthetic();
+     let original = basin.menu.quality;
+-    let mut desktop = spectator::Renderer::new(
+-        std::env::var_os("EXACT_VK_VALIDATE").is_some(),
+-        spectator::SIZE,
+-    )?;
++    let mut desktop = spectator::Renderer::new(std::env::var_os("EXACT_VK_VALIDATE").is_some())?;
+     let mut previous: Option<[Vec<u8>; 2]> = None;
+     let mut spawn = None;
+     for (step, label) in [
+@@ -507,11 +504,31 @@
+                 | "map-route"
+         ) {
+             let shot = spectator::Snapshot::capture(basin, &pair);
+-            let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
++            let mut pixels = desktop.render(shot, spectator::SIZE)?;
+             if label == "fire" {
+                 let shot = spectator::Snapshot::capture(basin, &pair);
+                 let half = spectator::SIZE.map(|n| n / 2);
+-                check_preview(&pixels, desktop.render(shot, half)?)?;
++                let preview = desktop.render(shot, half)?;
++                check_preview(&pixels, &preview)?;
++                for (name, size, mut rgba) in [
++                    ("half", half, preview.to_vec()),
++                    (
++                        "client",
++                        [2272, 1278],
++                        desktop
++                            .render(spectator::Snapshot::capture(basin, &pair), [2272, 1278])?
++                            .to_vec(),
++                    ),
++                ] {
++                    for pixel in rgba.chunks_exact_mut(4) {
++                        pixel.swap(0, 2);
++                    }
++                    let path =
++                        std::env::current_exe()?.with_file_name(format!("spectator-{name}.png"));
++                    let mut png = png::Encoder::new(std::fs::File::create(path)?, size[0], size[1]);
++                    png.set_color(png::ColorType::Rgba);
++                    png.write_header()?.write_image_data(&rgba)?;
++                }
+             }
+             // The desktop attachment is BGRA, PNG expects RGBA.
+             for pixel in pixels.chunks_exact_mut(4) {
+diff --git a/vr/src/spectator/target.rs b/vr/src/spectator/target.rs
+deleted file mode 100644
+--- a/vr/src/spectator/target.rs
++++ /dev/null
+@@ -1,219 +0,0 @@
+-//! Use the same borrowed color attachment interface as the XR runtime.
+-//! Exact's general staging belt is optimized for CPU writes. Reading back
+-//! 14 MiB every frame needs a persistent, host-cached allocation instead.
+-use super::Result;
+-use ash::{vk, Device, Entry};
+-use exact_gpu_device::{Frame, Size, SubmissionId};
+-use exact_gpu_vulkan::VulkanDevice;
+-
+-const FORMAT: vk::Format = vk::Format::B8G8R8A8_SRGB;
+-
+-// Private to Renderer. The owning Exact device must outlive all these resources.
+-pub(super) struct Target {
+-    pub(super) size: [u32; 2],
+-    device: Device,
+-    queue: vk::Queue,
+-    image: vk::Image,
+-    local: vk::DeviceMemory,
+-    buffer: vk::Buffer,
+-    host: vk::DeviceMemory,
+-    pool: vk::CommandPool,
+-    copy: vk::CommandBuffer,
+-    fence: vk::Fence,
+-    mapped: *const u8,
+-    _loader: Entry,
+-}
+-
+-impl Target {
+-    // SAFETY: caller keeps gpu live on this thread until after dropping Target.
+-    pub(super) unsafe fn new(gpu: &VulkanDevice, size: [u32; 2]) -> Result<Self> {
+-        let binding = gpu.binding()?;
+-        let loader = Entry::load()?;
+-        let instance = ash::Instance::load(loader.static_fn(), binding.instance);
+-        let device = Device::load(instance.fp_v1_0(), binding.device);
+-        let family = binding.queue_family_index;
+-        let queue = device.get_device_queue(family, binding.queue_index);
+-        let memory = instance.get_physical_device_memory_properties(binding.physical_device);
+-        let mut t = Self {
+-            size,
+-            device,
+-            queue,
+-            image: vk::Image::null(),
+-            local: vk::DeviceMemory::null(),
+-            buffer: vk::Buffer::null(),
+-            host: vk::DeviceMemory::null(),
+-            pool: vk::CommandPool::null(),
+-            copy: vk::CommandBuffer::null(),
+-            fence: vk::Fence::null(),
+-            mapped: std::ptr::null(),
+-            _loader: loader,
+-        };
+-        let d = &t.device;
+-        let allocate = |req: vk::MemoryRequirements,
+-                        flags: vk::MemoryPropertyFlags|
+-         -> Result<vk::DeviceMemory> {
+-            let index = (0..memory.memory_type_count)
+-                .find(|&i| {
+-                    req.memory_type_bits & (1 << i) != 0
+-                        && memory.memory_types[i as usize].property_flags.contains(flags)
+-                })
+-                .ok_or("missing spectator memory type; fix: use a Vulkan adapter with cached readback memory")?;
+-            Ok(d.allocate_memory(
+-                &vk::MemoryAllocateInfo::default()
+-                    .allocation_size(req.size)
+-                    .memory_type_index(index),
+-                None,
+-            )?)
+-        };
+-        let [width, height] = size;
+-        let bytes = u64::from(width) * u64::from(height) * 4;
+-        let extent = vk::Extent3D {
+-            width,
+-            height,
+-            depth: 1,
+-        };
+-        t.image = d.create_image(
+-            &vk::ImageCreateInfo::default()
+-                .image_type(vk::ImageType::TYPE_2D)
+-                .format(FORMAT)
+-                .extent(extent)
+-                .mip_levels(1)
+-                .array_layers(1)
+-                .samples(vk::SampleCountFlags::TYPE_1)
+-                .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
+-            None,
+-        )?;
+-        use vk::MemoryPropertyFlags as Memory;
+-        t.local = allocate(
+-            d.get_image_memory_requirements(t.image),
+-            Memory::DEVICE_LOCAL,
+-        )?;
+-        d.bind_image_memory(t.image, t.local, 0)?;
+-        t.buffer = d.create_buffer(
+-            &vk::BufferCreateInfo::default()
+-                .size(bytes)
+-                .usage(vk::BufferUsageFlags::TRANSFER_DST),
+-            None,
+-        )?;
+-        t.host = allocate(
+-            d.get_buffer_memory_requirements(t.buffer),
+-            Memory::HOST_VISIBLE | Memory::HOST_COHERENT | Memory::HOST_CACHED,
+-        )?;
+-        d.bind_buffer_memory(t.buffer, t.host, 0)?;
+-        t.mapped = d
+-            .map_memory(t.host, 0, bytes, vk::MemoryMapFlags::empty())?
+-            .cast();
+-        t.pool = d.create_command_pool(
+-            &vk::CommandPoolCreateInfo::default().queue_family_index(family),
+-            None,
+-        )?;
+-        t.fence = d.create_fence(&vk::FenceCreateInfo::default(), None)?;
+-        let cmd = d.allocate_command_buffers(
+-            &vk::CommandBufferAllocateInfo::default()
+-                .command_pool(t.pool)
+-                .command_buffer_count(1),
+-        )?[0];
+-        t.copy = cmd;
+-        // Reuse a single copy on the same queue after each Exact draw.
+-        use vk::{AccessFlags as Access, PipelineStageFlags as Stage};
+-        d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default())?;
+-        let barrier = vk::ImageMemoryBarrier::default()
+-            .image(t.image)
+-            .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+-            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+-            .src_access_mask(Access::COLOR_ATTACHMENT_WRITE)
+-            .dst_access_mask(Access::TRANSFER_READ)
+-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+-            .subresource_range(
+-                vk::ImageSubresourceRange::default()
+-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+-                    .level_count(1)
+-                    .layer_count(1),
+-            );
+-        d.cmd_pipeline_barrier(
+-            cmd,
+-            Stage::COLOR_ATTACHMENT_OUTPUT,
+-            Stage::TRANSFER,
+-            Default::default(),
+-            &[],
+-            &[],
+-            &[barrier],
+-        );
+-        let region = vk::BufferImageCopy::default()
+-            .image_extent(extent)
+-            .image_subresource(
+-                vk::ImageSubresourceLayers::default()
+-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+-                    .layer_count(1),
+-            );
+-        d.cmd_copy_image_to_buffer(
+-            cmd,
+-            t.image,
+-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+-            t.buffer,
+-            &[region],
+-        );
+-        let visible = vk::MemoryBarrier::default()
+-            .src_access_mask(Access::TRANSFER_WRITE)
+-            .dst_access_mask(Access::HOST_READ);
+-        d.cmd_pipeline_barrier(
+-            cmd,
+-            Stage::TRANSFER,
+-            Stage::HOST,
+-            Default::default(),
+-            &[visible],
+-            &[],
+-            &[],
+-        );
+-        d.end_command_buffer(cmd)?;
+-        Ok(t)
+-    }
+-
+-    pub(super) fn render(
+-        &mut self,
+-        gpu: &mut VulkanDevice,
+-        id: SubmissionId,
+-        frame: &Frame,
+-    ) -> Result<&[u8]> {
+-        let [width, height] = self.size;
+-        if gpu.binding()?.device != self.device.handle() {
+-            return Err("spectator device changed; fix: recreate the capture target".into());
+-        }
+-        // SAFETY: this thread owns the target and serializes all submissions.
+-        // Exact discards the old image and leaves it in COLOR_ATTACHMENT_OPTIMAL.
+-        // The fence covers both the draw and copy. Only the desktop worker waits.
+-        unsafe {
+-            gpu.submit_to_image(id, frame, self.image, FORMAT, Size { width, height })?;
+-            let commands = [self.copy];
+-            let submit = vk::SubmitInfo::default().command_buffers(&commands);
+-            self.device
+-                .queue_submit(self.queue, &[submit], self.fence)?;
+-            self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+-            self.device.reset_fences(&[self.fence])?;
+-            gpu.drain_images()?;
+-            let bytes = width as usize * height as usize * 4;
+-            Ok(std::slice::from_raw_parts(self.mapped, bytes))
+-        }
+-    }
+-}
+-
+-impl Drop for Target {
+-    fn drop(&mut self) {
+-        // SAFETY: release only our own resources. Null handles are valid for
+-        // destroy/free during partial construction. The device is still live.
+-        unsafe {
+-            let d = &self.device;
+-            let _ = d.queue_wait_idle(self.queue);
+-            d.destroy_fence(self.fence, None);
+-            d.destroy_command_pool(self.pool, None);
+-            d.destroy_buffer(self.buffer, None);
+-            d.destroy_image(self.image, None);
+-            if !self.mapped.is_null() {
+-                d.unmap_memory(self.host);
+-            }
+-            d.free_memory(self.host, None);
+-            d.free_memory(self.local, None);
+-        }
+-    }
+-}
+diff --git a/vr/Cargo.toml b/vr/Cargo.toml
+--- a/vr/Cargo.toml
++++ b/vr/Cargo.toml
+@@ -9,7 +9,6 @@
+ publish = false
+
+ [dependencies]
+-ash = "0.38"
+ exact-game-core = { path = "../engine/game/core" }
+ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_HiDpi"] }
+ rogue-shooter-exact = { path = "..", default-features = false, features = ["vr"] }
+diff --git a/vr/Cargo.lock b/vr/Cargo.lock
+--- a/vr/Cargo.lock
++++ b/vr/Cargo.lock
+@@ -913,7 +913,6 @@
+ name = "overslop-vr"
+ version = "0.1.0"
+ dependencies = [
+- "ash",
+  "cpal",
+  "exact-game-core",
+  "exact-game-quest-vulkan",
