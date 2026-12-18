@@ -10,6 +10,11 @@ mod cues;
 mod shade;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(studio_preview)");
+    println!("cargo:rerun-if-env-changed=EXACT_STUDIO_PREVIEW");
+    if env::var("EXACT_STUDIO_PREVIEW").as_deref() == Ok("1") {
+        println!("cargo:rustc-cfg=studio_preview");
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=art/crosswind/shade.rs");
     println!("cargo:rerun-if-changed=assets/crosswind.bin");
