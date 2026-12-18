@@ -14,7 +14,7 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | A | Start the first wave or replay it after victory or defeat |
 | Right trigger | Shoot once per press along the barrel |
 | Right secondary button (B on Frame) | Swap Sidewinder and Arc Comet |
-| X or click the left stick | Open Graphics and pause the fight |
+| X or click the left stick | Open Settings and pause the fight |
 
 Center the sticks and release the buttons after returning from the dashboard.
 Walking uses the game's 60 Hz movement and collision code within 35 metres
@@ -35,7 +35,26 @@ gun kick together without moving the camera or changing the shot.
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
 flashes at the edge of your vision. Press A after victory or defeat to
 restore health and start another wave at your current position. Shots are
-unlimited. Ammunition, audio and haptics are pending.
+unlimited. Ammunition and reloading are pending.
+
+## Audio and haptics
+
+PCVR uses the Windows default output when it gains focus. SteamVR controls
+where that audio is sent. The game leaves system volume and device settings
+alone. Gunshots, hits and enemy attacks pan as you turn. Walking changes
+from footsteps to splashes in the water. The basin ambience and the rhythm
+and motion parts of the original score loop under the fight.
+
+The trigger hand gives a short kick for Sidewinder, a longer pulse for Arc
+Comet and a light tap on a weapon change. The left hand confirms hits and
+kills. Both hands signal the start of a wave and incoming damage. Only
+tracked hands receive requests. Leaving focus clears pending sounds.
+
+Open Settings with X. The bottom three rows adjust Effects, Music and
+Haptics independently, from Off to 100% in 25% steps. The defaults are
+75%, 50% and 75%. Changing Effects previews a hit. Changing Haptics previews
+a pulse in the left hand. Save with A or cancel with B. Older six-byte
+graphics preferences still load. Graphics presets leave these levels alone.
 
 ## Graphics
 
@@ -85,7 +104,7 @@ bun vr/run.mjs pcvr
 ```
 
 Append a preset to override saved preferences for this launch, for example
-`bun vr/run.mjs pcvr ultra`. Save from Graphics to keep it.
+`bun vr/run.mjs pcvr ultra`. Save from Settings to keep it.
 
 The launcher bakes the shader and passes the manifest digest to Exact before
 building. The separate Cargo workspace pins exact3-vr and redirects its Exact
@@ -108,6 +127,14 @@ Radar, clear and down cover the wrist display and both replay prompts.
 The verification also checks fixed-world materials, a 1 mm motion over the
 pool, animated falls and a paused graphics edit followed by cancellation.
 Use `bun vr/run.mjs inspect ultra` to check a particular preset.
+
+The offscreen tests mix the real bank at 44.1 and 48 kHz and check the
+OpenXR pulse requests. They do not play sound or vibrate hardware.
+A separate ignored test, `silent_output_callback`, opens the Windows
+default endpoint and waits for a silent buffer request. In SteamVR, check
+that shots reach the headset, hit confirmations reach the left hand
+and the dashboard silences playback. Confirm a held trigger stays quiet
+when focus returns until you release and press it again.
 
 Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
 the first wave at spawn, beside the pool and during repeated Arc Comet

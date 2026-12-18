@@ -198,6 +198,31 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if matches!(label, "fire" | "contact" | "lost" | "graphics") {
+            let feedback = &basin.player.feedback;
+            let mut pulses = Vec::new();
+            feedback.vibrate(&pair.input, basin.menu.levels[2], |s| {
+                pulses.push(s.to_owned())
+            });
+            let cues: Vec<_> = feedback.sounds.iter().map(|s| s.name).collect();
+            let valid = match label {
+                "fire" => cues.contains(&"sidewinder") && pulses.len() == 1,
+                "contact" => {
+                    cues.contains(&"arc")
+                        && cues.contains(&"hit")
+                        && cues.contains(&"break")
+                        && pulses.len() == 2
+                }
+                _ => cues.is_empty() && pulses.is_empty(),
+            };
+            println!(
+                "{label} feedback: {cues:?}, {} haptic requests",
+                pulses.len()
+            );
+            if !valid {
+                return Err(format!("unexpected feedback at {label}; fix: emit one set of tracked cues per stereo pair").into());
+            }
+        }
         if matches!(label, "graphics" | "preview" | "cancel") {
             let changed = basin.menu.quality != original;
             if changed != (label == "preview")

@@ -3,6 +3,7 @@ use rogue_shooter_exact::motion::{Control, Motion};
 
 #[derive(Default)]
 pub struct Player {
+    pub feedback: super::feedback::Feedback,
     pub combat: super::combat::Combat,
     start_ready: bool,
     pub body: Motion,
@@ -11,6 +12,7 @@ pub struct Player {
     last: Option<(u64, i64)>,
     remainder: i64,
     tick: u32,
+    stride: f32,
     turn_ready: bool,
     walk_ready: bool,
     fire_ready: bool,
@@ -26,6 +28,23 @@ pub struct View {
 }
 
 impl Player {
+    pub fn listener(&self, input: &XrInput, levels: [u8; 3], menu: bool) -> super::audio::Listener {
+        let anchor = self.anchor.map_or([0.; 3], |a| a.1);
+        let [ox, oy, oz, _] = self.origin(anchor);
+        let (s, c) = self.yaw.sin_cos();
+        let p = input.head.position;
+        let r = input.head.right();
+        super::audio::Listener {
+            head: [ox + c * p.x - s * p.z, oy - s * p.x - c * p.z, oz + p.y],
+            right: [c * r.x - s * r.z, -s * r.x - c * r.z, r.y],
+            effects: f32::from(levels[0]) * 0.25,
+            music: f32::from(levels[1]) * 0.25,
+            momentum: (self.body.fov * 8.).clamp(0., 1.),
+            fighting: self.combat.active(),
+            down: self.combat.started && self.combat.health == 0,
+            menu,
+        }
+    }
     fn cancel(&mut self) {
         self.combat.cancel();
         self.start_ready = false;
@@ -39,6 +58,7 @@ impl Player {
         self.flash_until = 0;
     }
     pub fn update(&mut self, input: &XrInput, focused: bool, epoch: u64, now: i64) -> View {
+        self.feedback.clear();
         let p = input.head.position;
         let reset = input.head_tracked && self.anchor.map(|a| a.0) != Some(input.recenters);
         if reset {
@@ -63,8 +83,11 @@ impl Player {
         let mut anchor = self.anchor.map_or([0.; 3], |a| a.1);
         if tracked {
             let start = right.down(XrButton::Primary);
-            if start && self.start_ready {
+            if start && self.start_ready && !self.combat.active() {
                 self.combat.start(&self.body);
+                self.feedback.play("deploy", None, 0.7, 1.);
+                self.feedback.pulse(0, 0.34, 55);
+                self.feedback.pulse(1, 0.34, 55);
             }
             self.start_ready = !start;
             let x = right.stick.x;
@@ -88,6 +111,17 @@ impl Player {
             let fire = right.down(XrButton::Trigger);
             if self.swap_ready && swap {
                 self.weapon ^= 1;
+                self.feedback.play(
+                    if self.weapon == 1 {
+                        "arc-ready"
+                    } else {
+                        "sidewinder-ready"
+                    },
+                    None,
+                    0.68,
+                    1.,
+                );
+                self.feedback.pulse(1, 0.30, 24);
                 self.flash_until = 0;
             } else if self.fire_ready && fire {
                 self.flash_until = now + 85_000_000;
@@ -135,7 +169,8 @@ impl Player {
                     -s * forward.x - c * forward.z,
                     forward.y,
                 ];
-                self.combat.step_in_view(&self.body, head, look);
+                self.combat
+                    .step_in_view(&self.body, head, look, &mut self.feedback);
                 if !walking || (self.combat.started && self.combat.health == 0) {
                     self.body.vx = 0.;
                     self.body.vy = 0.;
@@ -155,6 +190,8 @@ impl Player {
                     self.body.vx = 0.;
                     self.body.vy = 0.;
                 }
+                self.feedback
+                    .movement(before, self.body, &mut self.stride, self.tick);
             }
         } else {
             self.walk_ready = false;
@@ -176,6 +213,16 @@ impl Player {
         }
         view
     }
+    fn origin(&self, anchor: [f32; 3]) -> [f32; 4] {
+        let (s, c) = self.yaw.sin_cos();
+        let [x, y, z] = anchor;
+        [
+            self.body.x - c * x - s * y,
+            self.body.y + s * x - c * y,
+            self.body.eye() - z,
+            self.yaw,
+        ]
+    }
     fn view(
         &self,
         anchor: [f32; 3],
@@ -183,14 +230,7 @@ impl Player {
         tracked: bool,
         now: i64,
     ) -> View {
-        let (s, c) = self.yaw.sin_cos();
-        let [x, y, z] = anchor;
-        let origin = [
-            self.body.x - c * x - s * y,
-            self.body.y + s * x - c * y,
-            self.body.eye() - z,
-            self.yaw,
-        ];
+        let origin = self.origin(anchor);
         let grip = right.grip.position;
         let mut gun = [right.aim.right(), right.aim.forward(), right.aim.up(), grip]
             .map(|v| [v.x, v.y, v.z, 0.]);
@@ -318,13 +358,23 @@ mod combat_tests {
         input.hands[1].buttons = XrButton::Trigger.bit();
         p.update(&input, true, 1, 51_000_000);
         assert_eq!(p.combat.horde.bots[0].hp, 24);
+        let names: Vec<_> = p.feedback.sounds.iter().map(|s| s.name).collect();
+        assert!(
+            names.contains(&"sidewinder") && names.contains(&"hit"),
+            "missing gun or impact cue"
+        );
+        assert!(p.feedback.pulses[1].is_some());
         p.update(&input, true, 1, 68_000_000);
         assert_eq!(p.combat.horde.bots[0].hp, 24);
+        assert!(p.feedback.sounds.is_empty() && p.feedback.pulses[1].is_none());
         input.hands[1].buttons = 0;
         p.update(&input, true, 1, 85_000_000);
         input.hands[1].buttons = XrButton::Trigger.bit();
         p.update(&input, true, 1, 102_000_000);
         assert_eq!(p.combat.horde.remaining(), 0);
+        for name in ["break", "win"] {
+            assert!(p.feedback.sounds.iter().any(|s| s.name == name));
+        }
         assert!(!p.combat.active());
     }
     #[test]
@@ -345,6 +395,12 @@ mod combat_tests {
         p.update(&input, true, 1, 68_000_000);
         assert_eq!(p.combat.horde.bots[0].hp, 28);
         assert_eq!(p.combat.horde.bots[1].hp, 39);
+        assert_eq!(
+            p.feedback.sounds.iter().filter(|s| s.name == "hit").count(),
+            1
+        );
+        assert!(p.feedback.sounds.iter().any(|s| s.name == "arc"));
+        assert_eq!(p.feedback.pulses[1].unwrap().ms, 64);
     }
     #[test]
     fn focus_loss_cancels_pending_shot_and_freezes_wave() {
@@ -356,19 +412,30 @@ mod combat_tests {
             p.update(&input, false, 2, 35_000_000 + i * 20_000_000);
         }
         p.update(&input, true, 3, 2_035_000_000);
+        assert!(p.feedback.sounds.is_empty() && p.feedback.pulses.iter().all(Option::is_none));
         assert_eq!(p.combat.horde, before);
         assert_eq!(p.combat.health, 100);
     }
     #[test]
     fn incoming_damage_defeat_and_restart() {
         let (mut p, mut input) = setup();
+        let mut enemy = false;
         for i in 3..=3600 {
             p.update(&input, true, 1, i * 17_000_000);
+            enemy |= p
+                .feedback
+                .sounds
+                .iter()
+                .any(|s| s.name == "enemy" && s.at.is_some());
             if p.combat.health == 0 {
                 break;
             }
         }
         assert_eq!(p.combat.health, 0);
+        assert!(enemy);
+        assert!(p.feedback.sounds.iter().any(|s| s.name == "fall"));
+        assert!(p.feedback.sounds.iter().any(|s| s.name == "hurt"));
+        assert!(p.feedback.pulses.iter().all(|v| v.unwrap().ms == 162));
         input.hands[1].buttons = XrButton::Primary.bit();
         p.update(&input, true, 1, 62_000_000_000);
         assert_eq!(p.combat.health, 0);

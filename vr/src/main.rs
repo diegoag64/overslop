@@ -1,6 +1,8 @@
+mod audio;
 mod combat;
 mod draw;
 mod effects;
+mod feedback;
 mod inspect;
 mod layout;
 mod player;
@@ -40,6 +42,7 @@ impl Basin {
     }
     fn frames(&mut self, pair: &StereoFrame, readback: bool) -> Result<[Frame; 2]> {
         let was_open = self.menu.open;
+        let old_levels = self.menu.levels;
         self.menu.update(&pair.input, pair.focused);
         let now = pair.time.as_nanos();
         let elapsed = now - *self.start.get_or_insert(now);
@@ -56,6 +59,18 @@ impl Basin {
             pair.focus_epoch,
             pair.time.as_nanos(),
         );
+        if self.menu.open
+            && pair.focused
+            && pair.input.head_tracked
+            && old_levels != self.menu.levels
+        {
+            if old_levels[0] != self.menu.levels[0] {
+                self.player.feedback.play("hit", None, 0.62, 1.);
+            }
+            if old_levels[2] != self.menu.levels[2] {
+                self.player.feedback.pulse(0, 0.65, 48);
+            }
+        }
         let cameras = pair.cameras(0.045)?;
         self.scene.populate(
             &self.player.body,
@@ -112,16 +127,39 @@ fn main() -> Result<()> {
             let mut headset =
                 unsafe { host::windows::open(&loader, "OVERSLOP VR", Default::default(), false) }?;
             headset.register_manifest(BUNDLE)?;
-            headset.run_stereo(|pair| {
-                for reply in &pair.replies {
-                    match &reply.body {
-                        ReplyBody::Refused(r) => return Err(r.reason.clone().into()),
-                        ReplyBody::Fault { reason, .. } => return Err(reason.clone().into()),
-                        _ => {}
+            let output = audio::Output::open();
+            headset.run_with_focus(
+                |focused| {
+                    if !focused {
+                        output.publish(None, &[]);
                     }
-                }
-                Ok(Some(basin.frames(&pair, false)?))
-            })?;
+                },
+                |pair, haptic| {
+                    for reply in &pair.replies {
+                        match &reply.body {
+                            ReplyBody::Refused(r) => return Err(r.reason.clone().into()),
+                            ReplyBody::Fault { reason, .. } => return Err(reason.clone().into()),
+                            _ => {}
+                        }
+                    }
+                    let frames = basin.frames(&pair, false)?;
+                    if pair.focused && pair.input.head_tracked {
+                        let feedback = &basin.player.feedback;
+                        feedback.vibrate(&pair.input, basin.menu.levels[2], haptic);
+                        output.publish(
+                            Some(basin.player.listener(
+                                &pair.input,
+                                basin.menu.levels,
+                                basin.menu.open,
+                            )),
+                            &feedback.sounds,
+                        );
+                    } else {
+                        output.publish(None, &[]);
+                    }
+                    Ok(Some(frames))
+                },
+            )?;
             Ok(())
         }
         _ => Err("choose a mode; fix: run bun vr/run.mjs inspect or bun vr/run.mjs pcvr".into()),

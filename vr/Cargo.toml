@@ -16,6 +16,7 @@ exact-gpu-vulkan = { path = "../engine/gpu/vulkan" }
 exact-gpu-manifest = { path = "../engine/gpu/manifest" }
 openxr = { version = "0.22", default-features = false, features = ["loaded"] }
 png = "0.18"
+cpal = "0.18.2"
 
 [patch."https://github.com/expo/exact.git"]
 exact-game-core = { path = "../engine/game/core" }

@@ -43,7 +43,7 @@ impl Effects {
         hit: Option<Hit>,
         before: &[Bot],
         after: &[Bot],
-    ) {
+    ) -> Option<Point> {
         let mut contacts = Vec::new();
         let mut chain = [None; 3];
         let end = if let Some(hit) = hit {
@@ -77,6 +77,7 @@ impl Effects {
             }
             splash.unwrap_or(stop)
         };
+        let splash = contacts.iter().find(|c| c.kind == 3.).map(|c| c.pos);
         self.0.push(Shot {
             start,
             end,
@@ -86,6 +87,7 @@ impl Effects {
             chain,
             contacts,
         });
+        splash
     }
 }
 

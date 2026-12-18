@@ -115,6 +115,18 @@ pub fn wall(at: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
     crate::arsenal::wall(at, dir)
 }
 
+/// Use the same warning window and cooldown as the flatscreen game.
+pub fn incoming(
+    horde: &mut crate::enemies::Horde,
+    body: &crate::motion::Motion,
+) -> Option<[f32; 3]> {
+    if horde.alert(body) {
+        horde.incoming(body).map(|bot| bot.center())
+    } else {
+        None
+    }
+}
+
 pub fn tick_in_view(
     horde: &mut crate::enemies::Horde,
     body: &crate::motion::Motion,

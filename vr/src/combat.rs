@@ -1,4 +1,4 @@
-use super::player::View;
+use super::{feedback::Feedback, player::View};
 use rogue_shooter_exact::{enemies::Horde, motion::Motion, vr, world};
 
 pub const SLOTS: usize = 9;
@@ -68,13 +68,31 @@ impl Combat {
         });
     }
     pub fn step(&mut self, body: &Motion) {
-        self.step_in_view(body, [body.x, body.y, body.eye()], [0., 1., 0.]);
+        self.step_in_view(
+            body,
+            [body.x, body.y, body.eye()],
+            [0., 1., 0.],
+            &mut Feedback::default(),
+        );
     }
-    pub fn step_in_view(&mut self, body: &Motion, eye: [f32; 3], forward: [f32; 3]) {
+    pub fn step_in_view(
+        &mut self,
+        body: &Motion,
+        eye: [f32; 3],
+        forward: [f32; 3],
+        feedback: &mut Feedback,
+    ) {
         self.hurt = self.hurt.saturating_sub(1);
         self.confirm = self.confirm.saturating_sub(1);
         self.effects.advance();
         if let Some(shot) = self.pending.take() {
+            let (cue, strength, ms) = if shot.arc {
+                ("arc", 0.51, 64)
+            } else {
+                ("sidewinder", 0.76, 36)
+            };
+            feedback.play(cue, Some(shot.muzzle), 0.92, 1.);
+            feedback.pulse(1, strength, ms);
             let (damage, element) = if shot.arc { (22, 3) } else { (36, 0) };
             if world::clear(eye, shot.grip) && world::clear(shot.grip, shot.muzzle) {
                 let before = self.horde.bots;
@@ -83,10 +101,21 @@ impl Combat {
                 } else {
                     None
                 };
-                if hit.is_some() {
+                if let Some(h) = &hit {
                     self.confirm = 7;
+                    feedback.play("hit", Some(h.pos), 0.78, 1.);
+                    if h.kills > 0 {
+                        feedback.play("break", Some(h.pos), 0.72, 1.);
+                        feedback.pulse(0, 0.39, 46);
+                        if self.horde.remaining() == 0 {
+                            feedback.play("win", None, 0.78, 1.);
+                            feedback.pulse(0, 0.58, 120);
+                        }
+                    } else {
+                        feedback.pulse(0, 0.17, 18);
+                    }
                 }
-                self.effects.shot(
+                let splash = self.effects.shot(
                     shot.muzzle,
                     shot.dir,
                     shot.arc,
@@ -94,6 +123,9 @@ impl Combat {
                     &before,
                     &self.horde.bots,
                 );
+                if let Some(pos) = splash {
+                    feedback.play("splash", Some(pos), 0.52, 1.35);
+                }
             }
         }
         if !self.active() {
@@ -101,9 +133,37 @@ impl Combat {
         }
         self.tick = self.tick.wrapping_add(1);
         let damage = vr::tick_in_view(&mut self.horde, body, self.tick, eye, forward);
+        if let Some(bot) = self
+            .horde
+            .bots
+            .iter()
+            .filter(|b| b.hp > 0 && b.strike == 9)
+            .min_by(|a, b| {
+                let distance =
+                    |b: &rogue_shooter_exact::enemies::Bot| (b.x - eye[0]).hypot(b.y - eye[1]);
+                distance(a).total_cmp(&distance(b))
+            })
+        {
+            feedback.play("enemy", Some(bot.center()), 0.76, 1.);
+        }
+        if let Some(pos) = vr::incoming(&mut self.horde, body) {
+            feedback.play("incoming", Some(pos), 0.8, 1.);
+        }
         if damage > 0 {
             self.health = self.health.saturating_sub(damage);
             self.hurt = 14;
+            feedback.play("hurt", None, 0.85, 1.);
+            let dead = self.health == 0;
+            if dead {
+                feedback.play("fall", None, 0.86, 1.);
+            }
+            for hand in 0..2 {
+                feedback.pulse(
+                    hand,
+                    if dead { 0.9 } else { 0.61 },
+                    if dead { 162 } else { 86 },
+                );
+            }
         }
     }
     pub fn paint(&self) -> Poses {
