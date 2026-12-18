@@ -1,5 +1,6 @@
 #[path = "../../src/layout.rs"]
 mod layout;
+mod scenery;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let validator = exact_gpu_bake::SpirvValidator::open(
         std::env::var_os("SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
@@ -61,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .replace("game.", "view."),
         );
     }
+    scenery::append(&mut source)?;
     let shader = exact_gpu_bake::bake_vulkan(&source, &[&layout::vertices()], &validator)?;
     let path = std::env::args_os()
         .nth(1)

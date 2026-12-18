@@ -45,7 +45,7 @@ const tests = lines.filter(s => /^test [\w:]+ \.\.\. (ok|ignored)/.test(s));
 const result = lines.find(s => s.startsWith("test result: ok."));
 if (!result || !tests.length)
   throw Error("Missing test results; fix: check the cargo test output in vr/run.mjs");
-const metrics = lines.filter(s => /^(district -?\d|[\w-]+ (feedback:|mean RGB difference:)|[\w-]+: \d+ (marker|electric|drone) pixels|Pool pixels|Fence edge|\d+ changed pixels)/.test(s));
+const metrics = lines.filter(s => /^(district -?\d|[\w-]+ (feedback:|mean RGB difference:)|[\w-]+: \d+ (marker|electric|drone|changed) pixels|Pool pixels|Fence edge|\d+ changed pixels)/.test(s));
 // Use only files emitted by this invocation, even if an older inspection
 // left extra PNGs in target/debug.
 const images = lines.map(s => basename(s)).filter(s => /^[a-z0-9-]+-[01]\.png$/.test(s));
@@ -128,8 +128,9 @@ const groups = [
   ["Grappling", "hook-gloves hook-idle hook-aim hook-cast hook-swing hook-release", "Compare gloves and equipment at the same pose, then follow the sight, attachment, swing and release."],
   ["Basin and water", "basin lean offset pool pool-shift animated", "Check the fence disparity, world-locked surfaces, pool stability during a 1 mm shift and waterfall motion."],
   ["District travel", "district-west district-east district-court district-return", "The same scene visits the west, east and closed Court gates before returning to spawn."],
+  ["Cable car", "district-car district-moving", "The eastern hopper travels along its sloping cable over 1.25 seconds with both cameras fixed."],
   ["Weapons and reloads", "sidewinder comet yellowjacket solar void wildfire fang breacher reload", "Compare all eight weapons and the Breacher reload."],
-  ["Firing and impacts", "fire range contact debris", "Follow the muzzle flash, Arc Comet chain hit and lingering debris."],
+  ["Firing and impacts", "fire arrival range contact debris", "Follow the muzzle flash, drone arrival, Arc Comet chain hit and lingering debris."],
   ["Combat and tracking", "lost ready wave flight attack far clear down", "Check tracking recovery, incoming fire, distant enemies and both replay prompts."],
 ];
 const remaining = new Set(poses);

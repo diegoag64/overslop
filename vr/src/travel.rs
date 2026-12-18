@@ -5,6 +5,27 @@ use rogue_shooter_exact::{
 };
 
 #[test]
+fn cable_cars_keep_the_slope_of_their_track() {
+    let mut cars = Vec::new();
+    for [x, y] in world::STARTS {
+        let mut body = Motion::default();
+        body.x = x;
+        body.y = y;
+        vr::scenery_instances(&body, 0, |_, item, _| {
+            if item[7] == 80. && !cars.contains(&item) {
+                cars.push(item);
+            }
+        });
+    }
+    assert!(!cars.is_empty());
+    assert!(cars.iter().all(|c| c[10].abs() > 1.));
+    assert!(
+        cars.iter().any(|c| c[8].abs() > 0.1),
+        "missing cable rise: {cars:?}"
+    );
+}
+
+#[test]
 fn grapple_reaches_moving_airships_on_both_sides() {
     let mut ships = Vec::new();
     for [x, y] in world::STARTS {

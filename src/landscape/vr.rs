@@ -320,25 +320,12 @@ pub fn scenery_instances(
                 continue;
             }
             let style = item.style();
-            let [u, v] = match id {
-                15
-                | 19
-                | 24
-                | 31
-                | 35
-                | 51..=53
-                | 88
-                | 118..=121
-                | 135
-                | 136
-                | 152..=156
-                | 158
-                | 159
-                | 161 => item.grade(),
-                27 | 74 => [world::sway(item, tick), 0.],
-                30 if matches!(style, 4. | 5. | 9. | 10.) => item.grade(),
-                _ => [0.; 2],
-            };
+            // The two auxiliary values also carry rig data, e.g. a cable's
+            // rise and the bank of a bird. Preserve the desktop instance layout.
+            let [mut u, v] = item.grade();
+            if matches!(id, 27 | 74) {
+                u = world::sway(item, tick);
+            }
             add(
                 group,
                 [x, y, z, yaw, w, l, h, id as f32, u, v, style],

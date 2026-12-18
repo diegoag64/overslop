@@ -315,15 +315,12 @@ impl Combat {
                     b.z,
                     b.yaw,
                     b.height(),
-                    b.flash as f32 / 6.,
+                    if b.kind == 14 { 60. } else { b.kind as f32 },
                     alert,
                     b.hp as f32 / b.max_hp as f32,
-                    socket[0],
-                    socket[1],
-                    socket[2],
-                    vr::flight(b),
                 ]
                 .into_iter()
+                .chain(b.animation())
                 .flat_map(f32::to_le_bytes),
             );
             sockets[i] = socket;

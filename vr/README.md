@@ -237,12 +237,16 @@ cancel. Pressing D-pad down again also saves. Preferences live in
 
 All six settings can be changed individually. The basin reflection traces
 each eye against the static landscape survey. Enemies and moving parts stay
-out of that reflection. The VR renderer uses the browser's paint masks,
-sun and lamp maps, terrain survey and vegetation. The two renderers share
-the particle shapes, strike paths, mist, ground contact shadows and bird
-routes. Both eyes use the same effect positions and animation phase.
-The wrist HUD and damage vignette are specific to VR. Some prop animations
-and surface shading still differ. Build reuses the browser layout, artwork,
+out of that reflection. The VR shader baker reads the browser's prop and
+plant animation, terrain and surface paint, sky, fog and light shafts.
+The same inks animate the weapons, enemy arrivals, status effects and
+Hollow King. The two renderers also share particle shapes, strike paths,
+mist, ground contact shadows and bird routes. Both eyes use the same
+animation clock. Each eye uses its own projection for signs and decals.
+
+The wrist HUD, tracked poses, water filtering and damage vignette are
+specific to VR. Screen grain is off and the light shafts use fixed sample
+positions to avoid different noise patterns in each eye. Build reuses the browser layout, artwork,
 font shader and hit regions. The stereo renderer draws the same power fields
 and boss warning footprints on the terrain.
 
@@ -301,8 +305,10 @@ The hook sequence checks both controller silhouettes when changing from
 Gloves to Equipment. It compares the cliff sight against the same pose with the
 trigger held through tracking recovery. Both eyes must show the marker
 over the waterfall. The next frames cover a cast, swing and release.
-The district sequence visits the west, east and Hollow Court gates, then
-checks that both eyes reproduce the original spawn view on return.
+The district sequence visits the west, east and Hollow Court gates. It
+checks cable car motion over 1.25 seconds with the camera stationary and
+verifies that both eyes reproduce the original spawn view on return.
+The range sequence compares two drones during and after their arrival.
 The verification also checks fixed-world materials, a 1 mm motion over the
 pool, animated falls and both settings pages during a paused edit.
 Controller tests cover a jump tap between ticks, sprinting at 90 and

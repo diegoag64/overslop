@@ -58,13 +58,15 @@ pub struct Scene {
     data: [Vec<u8>; 3],
     geometry_bytes: [u64; 2],
     pub fx: Vec<u8>,
+    wake: [f32; 2],
     pub shadows: Vec<[f32; 11]>,
     maps: Vec<rogue_shooter_exact::vr::Map>,
     draws: Vec<(Span, Span)>,
     outlines: Vec<(usize, u32)>,
     visible: Vec<u8>,
     visible_ink: Vec<(usize, Span)>,
-    batches: Vec<(usize, Span)>,
+    opaque: Vec<(usize, Span)>,
+    cutouts: Vec<(usize, Span)>,
 }
 impl Scene {
     pub fn new() -> Self {
@@ -147,9 +149,11 @@ impl Scene {
         quality: u8,
         time: f32,
     ) {
+        self.wake = [body.speed(), body.wet as u8 as f32];
         self.visible.clear();
         self.shadows.clear();
-        self.batches.clear();
+        self.opaque.clear();
+        self.cutouts.clear();
         let [x, y, z, yaw] = origin;
         let (s, c) = yaw.sin_cos();
         let matrices = eyes.each_ref().map(|eye| eye.matrix());
@@ -170,10 +174,17 @@ impl Scene {
                 (start as usize) < MAX_INSTANCES,
                 "instance buffer overflow; fix: raise MAX_INSTANCES for the expanded window"
             );
-            if self.batches.last().map(|p| p.0) != Some(mesh) {
-                self.batches.push((mesh, Span { start, end: start }));
+            // Keep discard out of the opaque fragment path. Water sheets,
+            // fronds and the weir need coverage tests in the cutout pass.
+            let batches = if matches!(v[7] as i32, 30 | 90..=93 | 145) {
+                &mut self.cutouts
+            } else {
+                &mut self.opaque
+            };
+            if batches.last().map(|p| p.0) != Some(mesh) {
+                batches.push((mesh, Span { start, end: start }));
             }
-            self.batches.last_mut().unwrap().1.end += 1;
+            batches.last_mut().unwrap().1.end += 1;
             self.visible
                 .extend(v.into_iter().flat_map(f32::to_le_bytes));
         };
@@ -188,7 +199,7 @@ impl Scene {
             |t| self.shadows.push(t),
         );
         self.visible_ink.clear();
-        for (mesh, span) in &self.batches {
+        for (mesh, span) in self.opaque.iter().chain(&self.cutouts) {
             let mut start = None;
             for i in span.start..span.end {
                 let offset = i as usize * 44;
@@ -220,6 +231,28 @@ impl Scene {
 fn h<T>(index: u32) -> Handle<T> {
     Handle::new(index, 1)
 }
+
+// Each pass owns two consecutive pipelines, single-sample then 4x MSAA.
+// Entry names are two bytes apiece, stored in the first frame's upload.
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Gear,
+    GearInk,
+    Effects,
+    Scenery,
+    Ink,
+    Ground,
+    Cutouts,
+}
+const PASSES: [(Pass, &[u8; 4]); 7] = [
+    (Pass::Gear, b"vsfs"),
+    (Pass::GearInk, b"vsfs"),
+    (Pass::Effects, b"evef"),
+    (Pass::Scenery, b"svsf"),
+    (Pass::Ink, b"svsi"),
+    (Pass::Ground, b"svsg"),
+    (Pass::Cutouts, b"svsc"),
+];
 
 fn setup(
     commands: &mut Vec<Command>,
@@ -275,9 +308,13 @@ fn setup(
         [1536, 384],
         vec![include_bytes!("../../assets/arsenal.rgba").to_vec()],
     );
+    let fossil = (
+        [256, 128],
+        vec![include_bytes!("../../assets/reef.rgba").to_vec()],
+    );
     for (i, ([w, hgt], mips)) in maps
         .iter()
-        .chain([&font, &panel, &store, &arsenal])
+        .chain([&font, &panel, &store, &arsenal, &fossil])
         .enumerate()
     {
         let id = i as u32 + 8;
@@ -338,12 +375,12 @@ fn setup(
         },
     ));
     layout.push(BindingLayout {
-        binding: 12,
+        binding: 13,
         visibility: Stages::Fragment,
         kind: BindingKind::Sampler,
     });
     bindings.push(Binding {
-        binding: 12,
+        binding: 13,
         resource: BindingResource::Sampler(h(0)),
     });
     commands.extend([
@@ -352,62 +389,65 @@ fn setup(
         CreatePipelineLayout(h(0), vec![h(0)]),
         CreateBakedShaderModule(h(0), key, Capabilities::default()),
     ]);
-    for id in 0..6 {
-        let samples = if id % 2 == 1 {
-            SampleCount::Four
-        } else {
-            SampleCount::One
-        };
-        let entry = if id >= 4 { 4 } else { 0 };
-        commands.push(CreateRenderPipeline(
-            h(id),
-            PipelineDesc {
-                layout: h(0),
-                shader: h(0),
-                vertex_entry: ByteRange {
-                    offset: entry,
-                    length: 2,
-                },
-                fragment_entry: Some(ByteRange {
-                    offset: entry + 2,
-                    length: 2,
-                }),
-                vertices: layout::vertices(),
-                targets: vec![ColorTarget {
-                    format,
-                    blend: (id >= 4).then(|| BlendState {
-                        color: BlendComponent {
-                            src: BlendFactor::SrcAlpha,
-                            dst: BlendFactor::OneMinusSrcAlpha,
-                            operation: BlendOp::Add,
-                        },
-                        alpha: BlendComponent {
-                            src: BlendFactor::One,
-                            dst: BlendFactor::OneMinusSrcAlpha,
-                            operation: BlendOp::Add,
-                        },
+    for (pass, names) in PASSES {
+        let entry = bytes.len() as u32;
+        bytes.extend_from_slice(names);
+        let transparent = pass == Pass::Effects;
+        for (aa, samples) in [SampleCount::One, SampleCount::Four]
+            .into_iter()
+            .enumerate()
+        {
+            let id = pass as u32 * 2 + aa as u32;
+            commands.push(CreateRenderPipeline(
+                h(id),
+                PipelineDesc {
+                    layout: h(0),
+                    shader: h(0),
+                    vertex_entry: ByteRange {
+                        offset: entry,
+                        length: 2,
+                    },
+                    fragment_entry: Some(ByteRange {
+                        offset: entry + 2,
+                        length: 2,
                     }),
-                    write_mask: 15,
-                }],
-                depth: Some(DepthState {
-                    format: Format::Depth32Float,
-                    write: id < 4,
-                    compare: Compare::Greater,
-                    stencil: Default::default(),
-                    bias_constant: 0,
-                    bias_slope: Scalar::new(0.),
-                }),
-                topology: Topology::TriangleList,
-                strip_index: None,
-                samples,
-                cull: if (2..4).contains(&id) {
-                    Cull::Front
-                } else {
-                    Cull::None
+                    vertices: layout::vertices(),
+                    targets: vec![ColorTarget {
+                        format,
+                        blend: transparent.then(|| BlendState {
+                            color: BlendComponent {
+                                src: BlendFactor::SrcAlpha,
+                                dst: BlendFactor::OneMinusSrcAlpha,
+                                operation: BlendOp::Add,
+                            },
+                            alpha: BlendComponent {
+                                src: BlendFactor::One,
+                                dst: BlendFactor::OneMinusSrcAlpha,
+                                operation: BlendOp::Add,
+                            },
+                        }),
+                        write_mask: 15,
+                    }],
+                    depth: Some(DepthState {
+                        format: Format::Depth32Float,
+                        write: !transparent,
+                        compare: Compare::Greater,
+                        stencil: Default::default(),
+                        bias_constant: 0,
+                        bias_slope: Scalar::new(0.),
+                    }),
+                    topology: Topology::TriangleList,
+                    strip_index: None,
+                    samples,
+                    cull: if matches!(pass, Pass::GearInk | Pass::Ink) {
+                        Cull::Front
+                    } else {
+                        Cull::None
+                    },
+                    front: FrontFace::Ccw,
                 },
-                front: FrontFace::Ccw,
-            },
-        ));
+            ));
+        }
     }
 }
 
@@ -425,8 +465,9 @@ pub fn frame(
     eye: u32,
 ) -> Frame {
     let [aa, _, shadows, reflections, ink, clouds] = menu.quality.0;
+    let pipeline = |pass: Pass| SetPipeline(h(pass as u32 * 2 + aa as u32));
     let msaa = aa > 0;
-    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 4 * 16;
+    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 6 * 16;
     debug_assert!(length <= 65536);
     let color = eye * 3;
     let depth = color + 1;
@@ -440,7 +481,6 @@ pub fn frame(
     }
     let format = Format::Rgba8UnormSrgb;
     if first && eye == 0 {
-        bytes.extend(b"vsfsevef");
         setup(
             &mut commands,
             key,
@@ -590,6 +630,29 @@ pub fn frame(
             .flatten()
             .flat_map(f32::to_le_bytes),
     );
+    // Physical pixel footprint for decals on tilted surfaces in each eye.
+    let [_, _, down, up] = camera.frustum_parts().1;
+    let run = combat.0;
+    let court = run.in_court() || run.gate >= 22;
+    let arrival = if run.in_court() || run.gate != 0 {
+        24
+    } else {
+        run.round_age.min(24)
+    };
+    bytes.extend(
+        [
+            2. * height as f32 / (up - down),
+            scene.wake[0],
+            scene.wake[1],
+            arrival as f32,
+            gun.flash() as f32,
+            run.tier[gun.id()] as f32,
+            run.gate as f32,
+            court as u8 as f32,
+        ]
+        .into_iter()
+        .flat_map(f32::to_le_bytes),
+    );
     debug_assert_eq!(bytes.len() as u32 - offset, length);
     commands.push(WriteBuffer {
         buffer: h(1),
@@ -598,7 +661,7 @@ pub fn frame(
     });
     commands.push(BeginRenderPass(PassDesc {
         pass: eye,
-        reads: (8..=18).map(h).collect(),
+        reads: (8..=19).map(h).collect(),
         colors: vec![ColorAttachment {
             view: h(if msaa { color + 2 } else { color }),
             resolve: msaa.then(|| h(color)),
@@ -614,7 +677,7 @@ pub fn frame(
 
     let [vertex_bytes, index_bytes] = scene.geometry_bytes;
     commands.extend([
-        SetPipeline(h(aa as u32)),
+        pipeline(Pass::Gear),
         SetBindGroup(0, h(0)),
         SetVertexBuffer(0, h(0), 0, vertex_bytes),
         SetIndexBuffer(h(2), IndexFormat::Uint32, 0, index_bytes),
@@ -655,6 +718,7 @@ pub fn frame(
             single(&mut commands, weapons + i);
         }
     }
+    commands.push(pipeline(Pass::Cutouts));
     for (slot, b) in combat.0.horde.bots.iter().enumerate() {
         if b.hp == 0 {
             continue;
@@ -668,17 +732,23 @@ pub fn frame(
             1,
         );
     }
-    for (mesh, span) in &scene.batches {
+    for (mesh, span) in &scene.cutouts {
+        draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
+    }
+    commands.push(pipeline(Pass::Scenery));
+    for (mesh, span) in &scene.opaque {
         draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
     }
     // Draw the expensive terrain after foreground occluders, then the sky.
+    commands.push(pipeline(Pass::Ground));
     single(&mut commands, TERRAIN);
+    commands.push(pipeline(Pass::Gear));
     single(&mut commands, SKY);
     if menu.open {
         single(&mut commands, PANEL);
     }
     if ink != 0 {
-        commands.push(SetPipeline(h(2 + aa as u32)));
+        commands.push(pipeline(Pass::Ink));
         for (mesh, span) in &scene.visible_ink {
             draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
         }
@@ -690,13 +760,14 @@ pub fn frame(
                     }
                 }
             } else if mesh < weapons || held(mesh - weapons) {
+                commands.push(pipeline(Pass::GearInk));
                 let span = &scene.draws[mesh].1;
                 draw(&mut commands, mesh, 3, start, span.end - span.start);
             }
         }
     }
     if !scene.fx.is_empty() {
-        commands.push(SetPipeline(h(4 + aa as u32)));
+        commands.push(pipeline(Pass::Effects));
         draw(&mut commands, EFFECTS, 5, 0, (scene.fx.len() / 44) as u32);
     }
     commands.push(EndRenderPass);

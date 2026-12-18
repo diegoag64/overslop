@@ -39,6 +39,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "cancel",
         "resume",
         "animated",
+        "arrival",
         "range",
         "contact",
         "debris",
@@ -64,6 +65,8 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "hook-release",
         "district-west",
         "district-east",
+        "district-car",
+        "district-moving",
         "district-court",
         "district-return",
         "shop-mods",
@@ -97,11 +100,12 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             let right = &mut pair.input.hands[1];
             right.active = true;
             right.tracked = step < 5 || matches!(label, "ready" | "wave" | "flight" | "attack");
-            if matches!(label, "range" | "contact" | "debris") {
+            if matches!(label, "arrival" | "range" | "contact" | "debris") {
                 right.tracked = true;
-                if label == "range" {
+                if matches!(label, "arrival" | "range") {
                     basin.player.combat = Default::default();
                     basin.player.combat.start(&basin.player.body);
+                    basin.player.combat.round_age = if label == "arrival" { 7 } else { 24 };
                     basin.player.combat.arsenal.select(1);
                     basin.player.combat.horde = Default::default();
                     for (i, b) in basin.player.combat.horde.bots[..2].iter_mut().enumerate() {
@@ -271,6 +275,8 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             basin.player.combat = Default::default();
             basin.player.combat.start(&basin.player.body);
             if label == "far" {
+                // This fixture checks the distant chassis after the spawn sweep.
+                basin.player.combat.round_age = 24;
                 basin.player.combat.horde = Default::default();
                 let b = &mut basin.player.combat.horde.bots[0];
                 b.hp = 20;
@@ -419,6 +425,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             let [x, y] = match label {
                 "district-west" => sites[1],
                 "district-east" => sites[5],
+                "district-car" | "district-moving" => [188.45, 541.3],
                 "district-court" => [0., 651.],
                 _ => sites[0],
             };
@@ -429,6 +436,11 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             body.z = rogue_shooter_exact::world::floor(x, y);
             pair.input.hands = Default::default();
             basin.inspection_time = 0.;
+            if matches!(label, "district-car" | "district-moving") {
+                // Watch the eastern hopper pass through its track midpoint.
+                body.z = 29.;
+                basin.inspection_time = 3.65 + if label == "district-moving" { 1.25 } else { 0. };
+            }
             pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 8 * 16_666_667);
         }
         if label == "animated" {
@@ -742,6 +754,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     | "controls"
                     | "cancel"
                     | "animated"
+                    | "arrival"
                     | "range"
                     | "contact"
                     | "debris"
@@ -877,6 +890,25 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     println!("{label}: {sparks} electric pixels");
                     if sparks < 40 {
                         return Err("missing arc burst; fix: render the recorded impact after the target dies".into());
+                    }
+                } else if label == "range" {
+                    // Same drones and viewpoint, first mid-sweep and then fully present.
+                    let changed = (462..515)
+                        .flat_map(|y| (460..586).map(move |x| (y * 960 + x) * 4))
+                        .filter(|&i| a[i].abs_diff(b[i]) > 50)
+                        .count();
+                    println!("arrival: {changed} changed pixels");
+                    if changed < 200 {
+                        return Err("missing drone arrival. fix: pass round age to the body and outline shaders".into());
+                    }
+                } else if label == "district-moving" {
+                    let changed = (365..575)
+                        .flat_map(|y| (404..556).map(move |x| (y * 960 + x) * 4))
+                        .filter(|&i| a[i].abs_diff(b[i]) > 55)
+                        .count();
+                    println!("district-moving: {changed} changed pixels");
+                    if changed < 2000 {
+                        return Err("stationary hopper. fix: check the cable car pose and instance parameters".into());
                     }
                 } else if label == "animated" {
                     let mut changed = 0;
