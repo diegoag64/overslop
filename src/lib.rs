@@ -23,6 +23,8 @@ pub mod preferences;
 mod punch;
 mod render;
 mod sim;
+#[cfg(any(studio_preview, test))]
+pub mod studio;
 pub mod world;
 use crosswind::session::Session;
 use exact_game_core::{math::Pose, *};
@@ -117,6 +119,7 @@ struct Scene {
     run: State,
     team: Option<Team>,
     opening: bool,
+    preview: bool,
     pixels: [u32; 2],
     picture: Picture,
 }
@@ -228,6 +231,7 @@ impl Game for TheGame {
             arena,
             team,
             run: *w.resource::<State>(),
+            preview: false,
             opening: arena.is_none() && w.before(Tick(1)),
             pixels,
             picture,
@@ -263,15 +267,17 @@ impl WebGame for TheGame {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(studio_preview)))]
 exact_game_web::export!(TheGame);
+#[cfg(all(target_arch = "wasm32", studio_preview))]
+exact_game_web::export!(studio::Preview);
 #[cfg(target_arch = "wasm32")]
 exact_game_web::export_bridge!();
 #[cfg(target_arch = "wasm32")]
 exact_game_web::export_messages!();
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(studio_preview)))]
 exact_game_web::export_devices!(bindings(), motion);
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(studio_preview)))]
 exact_game_web_sound::export!(audio::sounds());
 
 #[cfg(test)]

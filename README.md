@@ -12,6 +12,18 @@ The Hollow King has opened the floodgates. His machines follow you anywhere in t
 
 In [Aftershock](https://overslop.nathanschroeder.dev/trailer/), the same jump carries you from desktop to touch. [See how Blender puts the game on four screens](video/aftershock/README.md). Earlier films include the [basin flyover](video/OVERSLOP-Basin.mp4) and [Slipstream](video/OVERSLOP-Slipstream.mp4), with [replayable movement chains](video/slipstream/README.md).
 
+## Preview the maps in VFX Studio
+
+With both repositories side by side and their pinned Exact SDKs linked, run this from the VFX Studio checkout with the Rust WebAssembly target installed.
+
+```sh
+bun tools/vfx-editor/server.mjs --native ../overslop
+```
+
+Open **Levels** in a WebGPU browser. Choose **Crosswind** or **The Basin**. Press **2** to fly, **3** to walk and **Shift+F** for the overview. Studio controls the camera and uses snapshots for navigation and inspection. Overslop draws the lit view with its own materials and animations. Restart Studio after changing game code or assets.
+
+[studio-preview.json](studio-preview.json) maps the baked Crosswind asset and generated Basin snapshot to the two preview worlds. Studio sets `EXACT_STUDIO_PREVIEW=1` only for the trusted preview build. The native schema example writes `target/levels/basin.exactlevel` and registers `studio.camera`. The WebAssembly entry point runs [the preview](src/studio.rs) without combat, sound, HUD or multiplayer. Normal builds keep the playable game.
+
 ## Crosswind multiplayer arena
 
 [![Sol swings over the promenade toward the clock on Sun Bridge](docs/crosswind.jpg)](web/routes.webp)
