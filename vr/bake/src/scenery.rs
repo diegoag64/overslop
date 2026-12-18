@@ -23,6 +23,27 @@ pub fn append(source: &mut String) -> Result<(), String> {
         );
     let effects = include_str!("../../../src/effects.wgsl");
     let court = include_str!("../../../src/court.wgsl");
+    let quay = include_str!("../../../src/crosswind.wgsl");
+    // Positions are expanded once at upload. Keep the arena's original
+    // vertex animation, light survey, tile prints and surface finishes.
+    source.push_str(&[
+        section(quay, "struct QuayOut", "fn qShort")?,
+        "@vertex fn qv(@location(0) point:vec3f,@location(1) finish:u32,@location(2) paint:u32,
+           @location(3) at:vec4f,@location(4) scale:vec4f,@location(5) params:vec3f,@location(6) hull:u32)->QuayOut {
+           let k=finish&255u; let time=sceneTime(); var p=point;",
+        section(quay,"let local=p;","return QuayOut")?,
+        "return QuayOut(project(p-view.eye.xyz,1.),p,local,unpack(f32(paint)),finish);}
+         fn quayQuality()->vec2f{return vec2f(view.options.z,view.head[3].w);}",
+        section(quay,"fn quaySun","@fragment fn porcelain")?,
+        "@fragment fn qf(o:QuayOut)->@location(0) vec4f {
+          let c=quayPaint(o).rgb;
+          let radius=f32(o.kind>>8u)/16.;
+          if radius>0. && distance(o.world,view.eye.xyz+toWorld(view.head[3].xyz))<radius*.72 {discard;}
+          return displayInk(o.world,c);
+        }",
+    ].join("\n").replace("t.at.","at.").replace("t.size.x","scale.x")
+       .replace("game.clock.x","sceneTime()").replace("game.quality.x","quayQuality().x")
+       .replace("game.quality.w","quayQuality().y").replace("surface_sampler","linear_sampler"));
     let shared = [
         section(ink, "const SPARK_JOINT", "struct Frame")?,
         section(effects, "fn eclipse(", "@fragment fn sky")?,

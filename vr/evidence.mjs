@@ -52,8 +52,8 @@ const images = lines.map(s => basename(s)).filter(s => /^[a-z0-9-]+-[01]\.png$/.
 const spectator = lines.map(s => basename(s)).filter(s => /^spectator-[a-z-]+\.png$/.test(s));
 const resize = lines.find(s => s.startsWith("Spectator half-size mean linear error "));
 if (!resize) throw Error("Missing preview check; fix: inspect the half-size spectator frame");
-if (spectator.length !== 8)
-  throw Error("Incomplete spectator gallery; fix: inspect all eight desktop camera poses");
+if (spectator.length !== 9)
+  throw Error("Incomplete spectator gallery; fix: inspect all nine desktop camera poses");
 for (const name of spectator) copyFileSync(join(target, "debug", name), join(out, name));
 const poses = [...new Set(images.map(name => name.slice(0,-6)))];
 if (!poses.length || images.length !== poses.length * 2)
@@ -67,7 +67,7 @@ for (const pose of poses) {
 }
 capture("build", false);
 const timings = capture("bench", false).filter(s => /^[\w-]+ offscreen stereo, .*median [\d.]+ ms, p95 [\d.]+ ms$/.test(s));
-if (timings.length < 7 || !timings.some(s => s.startsWith("map "))) throw Error("Incomplete benchmark; fix: check bun vr/run.mjs bench high");
+if (timings.length < 8 || !["map", "crosswind"].every(name => timings.some(s => s.startsWith(name + " ")))) throw Error("Incomplete benchmark; fix: check bun vr/run.mjs bench high");
 const desktopBun = process.env.EXACT_GAME_BUN || process.execPath;
 console.log("Running desktop inspection");
 run([desktopBun, "engine/game/dev/game.mjs", "--dir", root, "inspect"]);
@@ -118,6 +118,7 @@ add("PCVR spectator", [
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["Crosswind Practice", "crosswind-menu crosswind-countdown crosswind-teams crosswind-duel crosswind-scores crosswind-ffa crosswind-finish", "Choose a mode, enter the harbor, fire a tracked shot at a staged courier and check standings. A separate local Free for All runs to completion with seven bots."],
   ["Solo progression", "solo-title solo-roam solo-ready solo-arsenal solo-dpad solo-owned solo-results solo-retry", "Highlight Free Roam with the D-pad, then start solo with the pointer. Select Arc Comet with the D-pad, buy with A and retry at another crossroad after a simulated defeat."],
   ["OVERSLOP", "combo-links combo-active combo-wave", "The wrist meter fills on a slide and running jump. A dodge activates four seconds of OVERSLOP. The next KO sends an electric wave across the ground."],
   ["Basin map", "map-open map-aim map-pin map-route", "Raise the left wrist, aim at a destination, set a waypoint and follow the gold marker in the basin."],

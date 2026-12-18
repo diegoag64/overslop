@@ -12,7 +12,11 @@ mod courier;
 mod coverage;
 mod fall;
 mod festival;
+#[cfg(feature = "vr")]
+pub(crate) use festival::harbor_maps;
 pub(crate) use festival::pigment;
+#[cfg(feature = "vr")]
+pub use festival::{courier_pose, harbor, harbor_pickups};
 mod materials;
 #[cfg(feature = "vr")]
 pub(crate) use materials::reduce as vr_mips;

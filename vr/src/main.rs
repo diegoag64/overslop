@@ -76,6 +76,15 @@ impl Basin {
                     0
                 });
         }
+        if self
+            .player
+            .combat
+            .practice
+            .as_ref()
+            .is_some_and(|p| p.live.winner.is_some())
+        {
+            self.pause.finish();
+        }
         let was_open = self.pause.open;
         let input = self
             .dpad
@@ -83,7 +92,8 @@ impl Basin {
         let old_levels = self.menu.levels;
         self.pause.wrist(
             pair,
-            !self.player.combat.choosing
+            self.player.combat.practice.is_none()
+                && !self.player.combat.choosing
                 && self.player.body.tether.is_none()
                 && (!self.player.combat.started || self.player.combat.health > 0),
         );
@@ -96,7 +106,11 @@ impl Basin {
         );
         if matches!(
             action,
-            pause::Action::Play | pause::Action::Roam | pause::Action::Restart | pause::Action::End
+            pause::Action::Practice
+                | pause::Action::Play
+                | pause::Action::Roam
+                | pause::Action::Restart
+                | pause::Action::End
         ) {
             let old = &self.player.combat;
             let solo =
@@ -109,7 +123,9 @@ impl Basin {
             };
             self.player = Default::default();
             self.scene_time = 0;
-            if solo {
+            if let Some((mode, difficulty)) = self.pause.practice() {
+                self.player = player::Player::practice(mode, difficulty);
+            } else if solo {
                 self.player.combat = combat::Combat::solo(seed, entry);
                 self.player.body = self.player.combat.body;
                 self.next_entry = entry.wrapping_add(3);
@@ -150,7 +166,10 @@ impl Basin {
             }
             if action != pause::Action::None {
                 self.player.feedback.play(
-                    if matches!(action, pause::Action::Restart | pause::Action::Play) {
+                    if matches!(
+                        action,
+                        pause::Action::Restart | pause::Action::Play | pause::Action::Practice
+                    ) {
                         "deploy"
                     } else {
                         "sleeve"
@@ -181,6 +200,7 @@ impl Basin {
         }
         let cameras = pair.cameras(0.045)?;
         self.scene.populate(
+            self.player.combat.practice.as_ref().map(|p| &p.live),
             self.player.tick,
             &self.player.body,
             view.origin,

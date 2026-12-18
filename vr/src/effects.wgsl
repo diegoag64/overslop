@@ -175,7 +175,7 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
     // The grip query already checks both hand and body sightlines. Waterfall
     // paint can cover the underlying cliff. Bias only the UI depth, keeping
     // the two projected centres and the rope itself in world space.
-    if kind>=323. && kind<=325. {clip.z=max(clip.z,clip.w*.025);}
+    if kind>=323. && kind<=325. && at.w<1.5 {clip.z=max(clip.z,clip.w*.025);}
     if kind==317. && at.w<1.5 {clip.z=max(clip.z,clip.w*.025);}
     return Paint(clip,attr,pos,vec2f(kind,at.w),data,uv,at.xyz);
 }
@@ -294,7 +294,12 @@ fn radar(q:vec2f,destination:vec3f)->vec4f{
         let width=clamp(fwidth(mask)*.55,.027,.14);
         let fill=smoothstep(.48-width,.48+width,mask);
         c=vec4f(mix(ink,select(gold,vec3f(1.),p.color.z>.5),fill),smoothstep(.29-width,.29+width,mask));
+        if kind==324. && t>.5 {c=vec4f(mix(ink,vec3f(.06,.94,1.),fill),c.a);}
     }else if kind==323. {
+        if t>1.5 {
+            if abs(q.x)>.68 || abs(q.y-.57*abs(q.x))>.20 {discard;}
+            return vec4f(1.,.04,.085,1.);
+        }
         let edge=abs(q.x)+abs(q.y);
         if edge>1. {discard;}
         c=vec4f(select(ink,gold,edge<.82 && edge>.48),1.);

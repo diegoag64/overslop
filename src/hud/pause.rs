@@ -2,12 +2,16 @@
 //! share the same slanted button edges and 1280 × 900 coordinates as Build.
 pub use super::map::MapTarget;
 use super::*;
+use crate::crosswind::{Difficulty, Mode};
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub enum PausePage {
     #[default]
     Run,
     Home,
+    Practice,
+    Standings,
+    Finish,
     Results,
     Guide,
     Map,
@@ -17,6 +21,8 @@ pub enum PausePage {
 
 #[derive(Default, Clone, Copy)]
 pub struct PauseSheet {
+    pub mode: Option<Mode>,
+    pub difficulty: Difficulty,
     pub page: PausePage,
     pub row: usize,
     pub pointer: Option<[f32; 2]>,
@@ -31,7 +37,43 @@ pub struct PauseSheet {
 impl PauseSheet {
     pub fn labels(&self) -> &'static [&'static str] {
         match self.page {
-            PausePage::Home => &["PLAY", "FREE ROAM", "CONTROLS", "OPTIONS"],
+            PausePage::Home => &[
+                "PLAY",
+                "FREE ROAM",
+                "CONTROLS",
+                "OPTIONS",
+                "CROSSWIND PRACTICE",
+            ],
+            PausePage::Practice => match self.difficulty {
+                Difficulty::Relaxed => &[
+                    "TEAM DEATHMATCH",
+                    "FREE FOR ALL",
+                    "BOTS   /   RELAXED",
+                    "BACK",
+                ],
+                Difficulty::Standard => &[
+                    "TEAM DEATHMATCH",
+                    "FREE FOR ALL",
+                    "BOTS   /   STANDARD",
+                    "BACK",
+                ],
+                Difficulty::Veteran => &[
+                    "TEAM DEATHMATCH",
+                    "FREE FOR ALL",
+                    "BOTS   /   VETERAN",
+                    "BACK",
+                ],
+            },
+            PausePage::Standings | PausePage::Finish => &[],
+            PausePage::Run if self.mode.is_some() => &[
+                "RESUME",
+                "OPTIONS",
+                "STANDINGS",
+                "RESTART MATCH",
+                "LEAVE MATCH",
+            ],
+            PausePage::Restart if self.mode.is_some() => &["CANCEL", "RESTART MATCH"],
+            PausePage::End if self.mode.is_some() => &["CANCEL", "LEAVE MATCH"],
             PausePage::Results => &["NEW RUN", "MAIN MENU"],
             PausePage::Run if self.started => &[
                 "RESUME",
@@ -58,6 +100,8 @@ impl PauseSheet {
     fn button(&self, row: usize) -> [f32; 4] {
         match self.page {
             PausePage::Home if row < 2 => [230. + row as f32 * 420., 510., 400., 100.],
+            PausePage::Home if row == 4 => [326., 725., 628., 60.],
+            PausePage::Practice => [350., 270. + row as f32 * 92., 580., 68.],
             PausePage::Home => [326. + (row - 2) as f32 * 320., 650., 308., 61.],
             PausePage::Results => [242. + row as f32 * 414., 622., 382., 78.],
             PausePage::Run => [179., 270. + row as f32 * 71., 396., 57.],
@@ -123,14 +167,15 @@ impl PauseSheet {
             0 => "SOLO   /   YELLOWJACKET   /   100 CR",
             1 => "EXPLORE THE BASIN   /   ALL WEAPONS",
             2 => "MOVEMENT   /   COMBAT   /   GRAPPLE",
+            4 => "CROSSWIND   /   7 BOTS   /   2 MODES",
             _ => "GRAPHICS   /   AUDIO   /   BINDINGS",
         };
         hud.paint(Slab::within([302., 425., 676., 53.]), INK, 0.92);
         hud.centered(640., 439., 25., WHITE, hint);
-        hud.paint(Slab::within([249., 764., 782., 50.]), INK, 0.92);
+        hud.paint(Slab::within([249., 801., 782., 50.]), INK, 0.92);
         hud.fit(
             640.,
-            778.,
+            815.,
             21.,
             740.,
             COOL,
@@ -172,6 +217,72 @@ impl PauseSheet {
                 if !self.ready() {
                     return items.into_iter().map(Item::vr_sprite).collect();
                 }
+            }
+            PausePage::Standings | PausePage::Finish => unreachable!(),
+            PausePage::Practice => {
+                hud.title(
+                    66.,
+                    "LOCAL PRACTICE",
+                    "CROSSWIND",
+                    "SEVEN BOTS    /    SIX MINUTES",
+                    GOLD,
+                );
+                hud.fit(
+                    640.,
+                    670.,
+                    25.,
+                    920.,
+                    CYAN,
+                    "4 VS 4   /   FIRST TO 40        FREE FOR ALL   /   FIRST TO 20",
+                );
+                hud.fit(
+                    640.,
+                    716.,
+                    21.,
+                    920.,
+                    WHITE,
+                    "YELLOWJACKET + ARC COMET    /    A   STANDINGS",
+                );
+            }
+            PausePage::Run if self.mode.is_some() => {
+                let mode = self.mode.unwrap();
+                hud.title(66., "CROSSWIND", "PAUSED", mode.label(), GOLD);
+                hud.shape([599., 270., 510., 341.], NAVY, 1., 0, 0.);
+                hud.shape([599., 270., 8., 341.], CYAN, 1., 0, 0.);
+                hud.fit(
+                    854.,
+                    308.,
+                    32.,
+                    450.,
+                    GOLD,
+                    &format!("FIRST TO {}", mode.goal()),
+                );
+                hud.fit(
+                    854.,
+                    374.,
+                    25.,
+                    445.,
+                    WHITE,
+                    &format!("{} HP    /    {} TAGS", s.health, s.kills),
+                );
+                hud.slab(660., 434., 388., 3., STEEL);
+                hud.fit(854., 472., 24., 440., CYAN, "LOCAL PRACTICE");
+                hud.fit(
+                    854.,
+                    522.,
+                    24.,
+                    440.,
+                    WHITE,
+                    &format!("7 BOTS    /    {:?}", self.difficulty).to_uppercase(),
+                );
+                hud.fit(
+                    640.,
+                    701.,
+                    23.,
+                    910.,
+                    GOLD,
+                    "A   STANDINGS      /      L TRIGGER   GRAPPLE      /      R TRIGGER   FIRE",
+                );
             }
             PausePage::Run => {
                 hud.title(
@@ -297,6 +408,19 @@ impl PauseSheet {
                     930.,
                     GOLD,
                     "HOLD THE GRAPPLE TO SWING. RELEASE TO COAST OR JUMP TO LAUNCH.",
+                );
+            }
+            PausePage::Restart | PausePage::End if self.mode.is_some() => {
+                hud.title(
+                    202.,
+                    "CROSSWIND",
+                    if self.page == PausePage::Restart {
+                        "RESTART MATCH?"
+                    } else {
+                        "LEAVE MATCH?"
+                    },
+                    "CURRENT SCORES WILL BE LOST.",
+                    RED,
                 );
             }
             PausePage::Restart | PausePage::End => {

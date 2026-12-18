@@ -8,11 +8,12 @@ pub const BYTES: usize = 16 + SLOTS * BOT_BYTES;
 
 #[derive(Default, Clone)]
 pub struct Combat {
+    pub practice: Option<Box<rogue_shooter_exact::crosswind::session::Session>>,
     pub transfer: Option<Motion>,
     pub started: bool,
     pub solo: bool,
-    hurt: u32,
-    confirm: u32,
+    pub hurt: u32,
+    pub confirm: u32,
     pub arsenal: vr::Arsenal,
     pub pending_reload: bool,
     pub pending_power: bool,
@@ -81,6 +82,13 @@ impl Combat {
         self.pending_power = false;
     }
     pub fn aim(&mut self, v: &View) {
+        self.pending = Some(self.shot(v));
+    }
+    pub fn barrel(&self, v: &View) -> ([f32; 3], [f32; 3]) {
+        let shot = self.shot(v);
+        (shot.muzzle, shot.dir)
+    }
+    fn shot(&self, v: &View) -> Shot {
         let [x, y, z, yaw] = v.origin;
         let (s, c) = yaw.sin_cos();
         let rotate = |[a, b, d, _]: [f32; 4]| [a * c - d * s, -a * s - d * c, b];
@@ -100,7 +108,7 @@ impl Combat {
             (0.42, 0.097),
         ][self.arsenal.id()];
         let muzzle = std::array::from_fn(|i| grip[i] + reach * dir[i] + rise * up[i]);
-        self.pending = Some(Shot { grip, muzzle, dir });
+        Shot { grip, muzzle, dir }
     }
     pub fn step(&mut self, body: &Motion) {
         self.step_in_view(
@@ -309,6 +317,53 @@ impl Combat {
                 .into_iter()
                 .flat_map(f32::to_le_bytes),
         );
+        if let Some(session) = &self.practice {
+            let m = &session.live;
+            for (i, p) in m.roster().iter().enumerate().skip(1) {
+                if !p.active() && p.hurt >= 36 {
+                    continue;
+                }
+                data.resize(16 + i * BOT_BYTES, 0);
+                let pos = p.pawn.pos;
+                data.extend(
+                    [
+                        pos.x,
+                        pos.y,
+                        pos.z,
+                        p.pawn.yaw,
+                        1.,
+                        200. + i as f32,
+                        0.,
+                        1.,
+                        (1. - p.hurt as f32 / 9.).max(0.),
+                        if p.shield > 0 {
+                            2.
+                        } else {
+                            f32::from(!p.active())
+                        },
+                        if !p.active() {
+                            0.
+                        } else if m.opponent(0, i) {
+                            0xff4056 as f32
+                        } else {
+                            0x43f4ef as f32
+                        },
+                        0.,
+                    ]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes),
+                );
+                let (palette, muzzle) = vr::courier_pose(m, i, &mut shadows);
+                sockets[i] = muzzle;
+                data.extend(palette);
+            }
+            data.resize(BYTES, 0);
+            return Poses {
+                data,
+                shadows,
+                sockets,
+            };
+        }
         for (i, b) in self.horde.bots[..SLOTS].iter().enumerate() {
             if b.hp == 0 {
                 data.resize(data.len() + BOT_BYTES, 0);

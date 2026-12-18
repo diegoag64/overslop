@@ -1,3 +1,4 @@
+mod practice;
 use super::controls::{Controls, DODGE, JUMP, NEXT, PREV, RELOAD, SLIDE, SPRINT};
 use host::input::{XrButton, XrInput};
 use rogue_shooter_exact::motion::{Cast, Control, Motion};
@@ -16,6 +17,7 @@ pub struct Player {
     pub tick: u32,
     stride: f32,
     pub controls: Controls,
+    practice_input: rogue_shooter_exact::crosswind::session::PracticeInput,
     pending_jump: bool,
     pending_slide: bool,
     pending_dodge: bool,
@@ -92,6 +94,7 @@ impl Player {
         self.body.vx = 0.;
         self.body.vy = 0.;
         self.controls.reset();
+        self.practice_input = Default::default();
         self.pending_jump = false;
         self.pending_slide = false;
         self.pending_dodge = false;
@@ -126,6 +129,7 @@ impl Player {
         self.walk_ready = false;
         self.hook_ready = false;
         self.power_ready = false;
+        self.practice_input = Default::default();
         self.pending_jump = false;
         self.pending_slide = false;
         self.pending_dodge = false;
@@ -151,7 +155,7 @@ impl Player {
             && self.combat.running()
             && !reset
             && last.is_some_and(|(e, _)| e == epoch);
-        if toggle || self.combat.choosing {
+        if self.combat.practice.is_none() && (toggle || self.combat.choosing) {
             if !self.combat.choosing || reset || last.is_none_or(|(e, _)| e != epoch) {
                 self.board.place(input);
             }
@@ -186,16 +190,6 @@ impl Player {
         let mut shoot = false;
         let mut anchor = self.anchor.map_or([0.; 3], |a| a.1);
         if tracked {
-            if start && self.start_ready && !self.combat.running() {
-                if self.combat.in_court() {
-                    self.body = self.combat.arsenal.exit_court();
-                }
-                self.combat.start(&self.body);
-                self.feedback.play("deploy", None, 0.7, 1.);
-                self.feedback.pulse(0, 0.34, 55);
-                self.feedback.pulse(1, 0.34, 55);
-            }
-            self.start_ready = !start;
             if actions.turn != 0. {
                 let angle = actions.turn * std::f32::consts::FRAC_PI_6;
                 // Counter-rotate the tracking origin around the current head,
@@ -208,6 +202,21 @@ impl Player {
                 self.anchor = Some((input.recenters, anchor));
                 self.yaw = (self.yaw + angle) % std::f32::consts::TAU;
             }
+        }
+        if self.combat.practice.is_some() {
+            return self.update_practice(input, active, elapsed, actions, anchor);
+        }
+        if tracked {
+            if start && self.start_ready && !self.combat.running() {
+                if self.combat.in_court() {
+                    self.body = self.combat.arsenal.exit_court();
+                }
+                self.combat.start(&self.body);
+                self.feedback.play("deploy", None, 0.7, 1.);
+                self.feedback.pulse(0, 0.34, 55);
+                self.feedback.pulse(1, 0.34, 55);
+            }
+            self.start_ready = !start;
             let fire = right.down(XrButton::Trigger);
             let next = actions.pressed[NEXT];
             let prev = actions.pressed[PREV];

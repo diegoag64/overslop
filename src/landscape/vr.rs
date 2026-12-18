@@ -2,10 +2,25 @@
 use super::*;
 pub use crate::grapple::vr_grip;
 pub use crate::hud::pause::{MapTarget, PausePage, PauseSheet};
-pub use crate::hud::shop_step;
 pub use crate::hud::vr_drive;
+pub use crate::hud::{arena_overlay, shop_step, visible_head};
 pub use crate::render::prints::atmosphere;
+pub use crate::render::{courier_pose, harbor, harbor_pickups};
 pub use crate::render::{enemy_palette, gloves};
+pub fn harbor_maps() -> [Map; 3] {
+    crate::render::harbor_maps()
+}
+
+pub fn couriers() -> impl Iterator<Item = Mesh> {
+    archive::couriers().enumerate().map(|(i, m)| {
+        let (vertices, indices) = model_data(&m.points(), &m.faces(), COURIER + i, false);
+        Mesh {
+            vertices,
+            indices,
+            instances: vec![],
+        }
+    })
+}
 pub use crate::sim::vr::{Arsenal, Trace};
 use crate::world;
 

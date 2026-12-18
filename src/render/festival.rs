@@ -16,58 +16,19 @@ pub(super) struct Part {
 }
 
 pub(super) fn register(r: &mut Registrar<'_>) -> Vec<Part> {
-    r.mip_texture(
-        19,
-        [128, 128],
-        materials::reduce(128, include_bytes!("../../assets/crosswind.rgba")),
-    );
-    r.texture(20, [1536, 1536], LIGHT.to_vec());
-    let (palette, indices) = include_bytes!("../../assets/crosswind-prints.idx").split_at(1024);
-    let mut rgba = Vec::with_capacity(512 * 512 * 4);
-    for &i in indices {
-        let start = usize::from(i) * 4;
-        rgba.extend_from_slice(&palette[start..start + 4]);
+    for (i, (size, data)) in harbor_maps().into_iter().enumerate() {
+        if i == 1 {
+            r.texture(20, size, data.into_iter().next().unwrap());
+        } else {
+            r.mip_texture(19 + i as u32, size, data);
+        }
     }
-    r.mip_texture(21, [512, 512], materials::reduce(512, &rgba));
     let layout = [VertexFormat::Uint32; 3];
     let pipeline =
         r.pipeline(Pipeline::new(Role::Color, "festival", &layout).fragment("porcelain"));
     let detail = r.pipeline(Pipeline::new(Role::Color, "festival", &layout).fragment("ornament"));
-    let word = |b: &[u8]| u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
-    let short = |b: &[u8]| i16::from_le_bytes(b[..2].try_into().unwrap()) as f32;
-    let mut bytes = &MESH[8..];
     let mut parts = Vec::new();
-    for _ in 0..word(&MESH[4..]) {
-        let (n, m, k) = (word(bytes), word(&bytes[4..]), word(&bytes[8..]));
-        let (verts, tail) = bytes[12..].split_at(n * 12);
-        let (indices, tail) = tail.split_at(m * 4);
-        let (copies, rest) = tail.split_at(k * 10);
-        bytes = rest;
-        let mut radius = 0_f32;
-        for v in verts.chunks_exact(12) {
-            let size = Vec3::new(short(v), short(&v[2..]), short(&v[4..])).length() / 128.;
-            radius = radius.max(
-                size + match v[6] {
-                    12 => 44.,
-                    16 => 24.,
-                    _ => 0.65,
-                },
-            );
-        }
-        let sites = copies
-            .chunks_exact(10)
-            .map(|row| {
-                let at = [short(row), short(&row[2..]), short(&row[4..])].map(|v| v / 128.);
-                Item::place(
-                    0,
-                    at,
-                    [short(&row[8..]) / 1024.; 3],
-                    short(&row[6..]) / 8192.,
-                    0.,
-                )
-            })
-            .collect();
-        let faces = indices.chunks_exact(4).map(|q| word(q) as u32).collect();
+    for (verts, faces, sites, radius) in harbor_parts() {
         let id = r.geometry(&layout, verts.to_vec(), Some(faces));
         // One fade radius per mesh, encoded alongside every vertex finish.
         // Solids stay on a separate pipeline with early depth rejection.
@@ -403,4 +364,124 @@ fn seven_remote_rigs_and_their_tethers_fit_in_one_palette() {
     assert_eq!(sorted[31].len(), 7);
     assert_eq!(frame.matrices.len(), 7 * 48 * courier::JOINTS);
     assert!(frame.matrices.len() as u64 <= cast::BUDGET);
+}
+
+pub(crate) fn harbor_maps() -> [([u32; 2], Vec<Vec<u8>>); 3] {
+    let (palette, indices) = include_bytes!("../../assets/crosswind-prints.idx").split_at(1024);
+    let mut rgba = Vec::with_capacity(512 * 512 * 4);
+    for &i in indices {
+        let start = usize::from(i) * 4;
+        rgba.extend_from_slice(&palette[start..start + 4]);
+    }
+    [
+        (
+            [128; 2],
+            materials::reduce(128, include_bytes!("../../assets/crosswind.rgba")),
+        ),
+        ([1536; 2], vec![LIGHT.to_vec()]),
+        ([512; 2], materials::reduce(512, &rgba)),
+    ]
+}
+
+fn harbor_parts() -> impl Iterator<Item = (&'static [u8], Vec<u32>, Vec<Item>, f32)> {
+    let word = |b: &[u8]| u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
+    let short = |b: &[u8]| i16::from_le_bytes(b[..2].try_into().unwrap()) as f32;
+    let mut bytes = &MESH[8..];
+    (0..word(&MESH[4..])).map(move |_| {
+        let (n, m, k) = (word(bytes), word(&bytes[4..]), word(&bytes[8..]));
+        let (verts, tail) = bytes[12..].split_at(n * 12);
+        let (indices, tail) = tail.split_at(m * 4);
+        let (copies, rest) = tail.split_at(k * 10);
+        bytes = rest;
+        let mut radius = 0_f32;
+        for v in verts.chunks_exact(12) {
+            let size = Vec3::new(short(v), short(&v[2..]), short(&v[4..])).length() / 128.;
+            radius = radius.max(
+                size + match v[6] {
+                    12 => 44.,
+                    16 => 24.,
+                    _ => 0.65,
+                },
+            );
+        }
+        let sites = copies
+            .chunks_exact(10)
+            .map(|row| {
+                let at = [short(row), short(&row[2..]), short(&row[4..])].map(|v| v / 128.);
+                Item::place(
+                    0,
+                    at,
+                    [short(&row[8..]) / 1024.; 3],
+                    short(&row[6..]) / 8192.,
+                    0.,
+                )
+            })
+            .collect();
+        let faces = indices.chunks_exact(4).map(|q| word(q) as u32).collect();
+        (verts, faces, sites, radius)
+    })
+}
+
+#[cfg(feature = "vr")]
+pub fn harbor() -> impl Iterator<Item = crate::vr::Mesh> {
+    harbor_parts().map(|(points, indices, sites, radius)| {
+        let mut vertices = Vec::with_capacity(points.len() * 2);
+        for v in points.chunks_exact(12) {
+            for pair in v[..6].chunks_exact(2) {
+                vertices
+                    .extend((i16::from_le_bytes([pair[0], pair[1]]) as f32 / 128.).to_le_bytes());
+            }
+            vertices.extend([v[6], v[7], 0, 0]);
+            vertices.extend(&v[8..12]);
+            vertices.extend([0; 4]);
+        }
+        let instances = sites
+            .into_iter()
+            .map(|site| {
+                let (_, [x, y, z], [scale, ..], yaw) = site.placement();
+                [
+                    x,
+                    y,
+                    z,
+                    yaw,
+                    scale,
+                    scale,
+                    scale,
+                    300.,
+                    radius * scale,
+                    0.,
+                    0.,
+                ]
+            })
+            .collect();
+        crate::vr::Mesh {
+            vertices,
+            indices,
+            instances,
+        }
+    })
+}
+
+#[cfg(feature = "vr")]
+pub fn courier_pose(
+    m: &game::Match,
+    i: usize,
+    shadows: &mut Vec<[f32; 11]>,
+) -> (Vec<u8>, [f32; 3]) {
+    let mut frame = cast::Frame::default();
+    let runner = m.players[i].runner();
+    let distance = (m.players[i].pawn.pos - m.players[0].pawn.pos).length();
+    let muzzle = courier::stereo(&mut frame, &runner, m.tick as f32 / 60., surface, distance);
+    shadows.extend(frame.shadows.into_iter().map(prints::patch));
+    (frame.matrices, muzzle)
+}
+
+#[cfg(feature = "vr")]
+pub fn harbor_pickups(m: &game::Match, mut line: impl FnMut([f32; 3], [f32; 3], f32, u32)) {
+    let mut lines = Vec::new();
+    pickups(m, &mut lines);
+    for item in lines {
+        let (_, a, b, _) = item.placement();
+        line(a, b, item.0[8], item.0[9] as u32);
+    }
 }

@@ -11,6 +11,8 @@ use std::f32::consts::TAU;
 
 mod match_hud;
 pub(crate) use match_hud::{arena, arena_panels, arena_pins};
+#[cfg(feature = "vr")]
+pub use match_hud::{arena_overlay, visible_head};
 mod boss;
 mod buddy;
 mod defense;

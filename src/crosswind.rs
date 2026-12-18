@@ -276,10 +276,14 @@ impl Match {
         };
     }
 
-    fn contact(&self, i: usize, view: Option<&Sight>) -> Option<(usize, Vec3)> {
+    fn contact(
+        &self,
+        i: usize,
+        view: Option<&Sight>,
+        ray: Option<(Vec3, Vec3)>,
+    ) -> Option<(usize, Vec3)> {
         let p = self.players[i];
-        let eye = p.pawn.eye();
-        let dir = p.pawn.aim();
+        let (eye, dir) = ray.unwrap_or_else(|| (p.pawn.eye(), p.pawn.aim()));
         let mut distance = (p.target - eye).length();
         let mut hit = None;
         let view = view.filter(|v| v.recent(self.tick));
@@ -347,6 +351,17 @@ impl Match {
     /// Only the opponents' positions are historical. Movement, the shooter's
     /// aim, occlusion and damage are resolved once, on this tick.
     pub fn step_seen(&mut self, inputs: [Controls; MAX], views: [Option<&Sight>; MAX]) {
+        self.resolve(inputs, views, None)
+    }
+
+    // Only the local VR practice seat can supply a tracked barrel. Online
+    // authority and prediction always use the pawn's normal sight line.
+    fn resolve(
+        &mut self,
+        inputs: [Controls; MAX],
+        views: [Option<&Sight>; MAX],
+        barrel: Option<(Vec3, Vec3)>,
+    ) {
         if self.winner.is_some() {
             return;
         }
@@ -371,6 +386,11 @@ impl Match {
                 continue;
             }
             fired[i] = p.advance(inputs[i]);
+            if i == 0 && fired[i] {
+                if let Some((eye, dir)) = barrel {
+                    p.target = eye + dir * map::trace(eye, dir, 95.);
+                }
+            }
         }
         if self.tick <= COUNTDOWN {
             return;
@@ -407,7 +427,7 @@ impl Match {
         // can trade eliminations even on the last tick of regulation.
         let contacts: [_; MAX] = std::array::from_fn(|i| {
             if fired[i] {
-                self.contact(i, views[i])
+                self.contact(i, views[i], if i == 0 { barrel } else { None })
             } else {
                 None
             }

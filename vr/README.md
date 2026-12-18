@@ -15,8 +15,27 @@ of you. Exit through SteamVR.
 - **Free Roam** starts at the waterfall with the Sidewinder and all eight
   weapons. Explore without enemies, or press **A** to start a practice run
   with the full arsenal. Pause and choose **Main Menu** to leave free roam.
+- **Crosswind Practice** opens the harbor arena. Choose **Bots** to cycle
+  through Standard, Veteran and Relaxed. Select **Team Deathmatch** (4v4,
+  first to 40 tags) or **Free for All** (first to 20). Seven local bots fill
+  the remaining seats. Regulation lasts six minutes, with up to two minutes
+  of overtime for a tie. A new match keeps the chosen difficulty on rematch.
 - **Controls** shows your current bindings. **Options** opens graphics, audio,
   haptics, spectator and controller settings. Both return to the main menu.
+
+## Crosswind Practice
+
+Move with the left stick, aim the grapple with the left trigger and fire the
+right-hand weapon with the right trigger. Use the regular weapon bindings to
+switch between Yellowjacket and Arc Comet, or click the right stick to reload.
+Collect green crosses for health. Cyan names identify teammates and red
+markers appear over visible opponents. A knockout triggers an automatic respawn.
+
+Press **A** to pause and see standings. Press it again to resume. **D-pad down**
+opens the match menu with Options, Standings, Restart Match and Leave Match.
+After the match, press **A** to play again or **X** to return to the main menu.
+Build, powers and the Basin map are unavailable in Crosswind. Practice runs
+locally without a lobby or server.
 
 ## Controls
 
@@ -354,8 +373,8 @@ when focus returns until you release and press it again.
 
 Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
 the first wave at spawn, beside the pool, during repeated Arc Comet
-chains, on a swing toward the cliff, in a 24-enemy round, in Build and
-with the map open at a pinned destination. Each view warms up for 30 pairs and measures 120 pairs. Timings include CPU frame
+chains, on a swing toward the cliff, in a 24-enemy round, in Build,
+with the map open at a pinned destination and in Crosswind combat. Each view warms up for 30 pairs and measures 120 pairs. Timings include CPU frame
 preparation and a GPU drain per pair. They exclude image readback, validation,
 OpenXR, the compositor, encoding and streaming.
 
@@ -370,7 +389,7 @@ and transfer, but excludes SteamVR, OBS and streaming.
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
-The spectator gallery shows eight 16:9 captures from the desktop camera.
+The spectator gallery shows nine 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the

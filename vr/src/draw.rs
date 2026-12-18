@@ -55,6 +55,8 @@ fn outlined(id: i32) -> bool {
 const MAX_INSTANCES: usize = 65536;
 #[derive(Default)]
 pub struct Scene {
+    harbor: Vec<(usize, Vec<[f32; 11]>)>,
+    quay: Vec<(usize, Span)>,
     data: [Vec<u8>; 3],
     geometry_bytes: [u64; 2],
     pub fx: Vec<u8>,
@@ -77,9 +79,11 @@ impl Scene {
         let [vertices, indices, instances] = &mut scene.data;
         let mut quad = backdrop(-6.);
         quad.instances.clear();
-        for mesh in rogue_shooter_exact::vr::enemies()
+        for mut mesh in rogue_shooter_exact::vr::enemies()
             .chain([quad, backdrop(-5.), backdrop(-6.)])
             .chain(rogue_shooter_exact::vr::basin())
+            .chain(rogue_shooter_exact::vr::harbor())
+            .chain(rogue_shooter_exact::vr::couriers())
             .chain(rogue_shooter_exact::vr::dynamic_meshes())
             .chain(rogue_shooter_exact::vr::weapons())
             .chain([box_mesh(-4.)])
@@ -97,6 +101,11 @@ impl Scene {
             );
             // Closed surfaces use an inverted hull. Thin sheets carry edge
             // distances instead, and water and effects keep their own edges.
+            if mesh.instances.first().is_some_and(|v| v[7] == 300.) {
+                scene
+                    .harbor
+                    .push((scene.draws.len(), std::mem::take(&mut mesh.instances)));
+            }
             let ink = mesh
                 .instances
                 .first()
@@ -128,7 +137,7 @@ impl Scene {
         }
         scene.geometry_bytes = [vertices.len() as u64, indices.len() as u64];
         println!(
-            "Basin: {} meshes, {} fixed instances",
+            "PCVR: {} meshes, {} fixed instances",
             scene.draws.len(),
             instances.len() / 44
         );
@@ -142,6 +151,7 @@ impl Scene {
     // crowns in both views, including those straddling the near plane.
     pub fn populate(
         &mut self,
+        arena: Option<&rogue_shooter_exact::crosswind::Match>,
         tick: u32,
         body: &rogue_shooter_exact::motion::Motion,
         origin: [f32; 4],
@@ -153,6 +163,7 @@ impl Scene {
         self.visible.clear();
         self.shadows.clear();
         self.opaque.clear();
+        self.quay.clear();
         self.cutouts.clear();
         let [x, y, z, yaw] = origin;
         let (s, c) = yaw.sin_cos();
@@ -176,7 +187,9 @@ impl Scene {
             );
             // Keep discard out of the opaque fragment path. Water sheets,
             // fronds and the weir need coverage tests in the cutout pass.
-            let batches = if matches!(v[7] as i32, 30 | 90..=93 | 145) {
+            let batches = if v[7] == 300. {
+                &mut self.quay
+            } else if matches!(v[7] as i32, 30 | 90..=93 | 145) {
                 &mut self.cutouts
             } else {
                 &mut self.opaque
@@ -188,16 +201,46 @@ impl Scene {
             self.visible
                 .extend(v.into_iter().flat_map(f32::to_le_bytes));
         };
-        rogue_shooter_exact::vr::scenery_instances(body, tick, |i, v, r| {
-            add(TERRAIN + 1 + i, v, r)
-        });
-        rogue_shooter_exact::vr::dynamic_instances(
-            body,
-            quality,
-            time,
-            |group, v, radius| add(first + group, v, radius),
-            |t| self.shadows.push(t),
-        );
+        if let Some(m) = arena {
+            for (mesh, sites) in &self.harbor {
+                for &site in sites {
+                    add(*mesh, site, site[8]);
+                }
+            }
+            for (i, p) in m.roster().iter().enumerate().skip(1) {
+                if p.active() || p.hurt < 36 {
+                    let pos = p.pawn.pos;
+                    add(
+                        first - rogue_shooter_exact::crosswind::MAX + i,
+                        [
+                            pos.x,
+                            pos.y,
+                            pos.z,
+                            p.pawn.yaw,
+                            1.,
+                            1.,
+                            1.,
+                            201. + i as f32,
+                            0.,
+                            0.,
+                            0.,
+                        ],
+                        2.6,
+                    );
+                }
+            }
+        } else {
+            rogue_shooter_exact::vr::scenery_instances(body, tick, |i, v, r| {
+                add(TERRAIN + 1 + i, v, r)
+            });
+            rogue_shooter_exact::vr::dynamic_instances(
+                body,
+                quality,
+                time,
+                |group, v, radius| add(first + group, v, radius),
+                |t| self.shadows.push(t),
+            );
+        }
         self.visible_ink.clear();
         for (mesh, span) in self.opaque.iter().chain(&self.cutouts) {
             let mut start = None;
@@ -243,8 +286,9 @@ enum Pass {
     Ink,
     Ground,
     Cutouts,
+    Quay,
 }
-const PASSES: [(Pass, &[u8; 4]); 7] = [
+const PASSES: [(Pass, &[u8; 4]); 8] = [
     (Pass::Gear, b"vsfs"),
     (Pass::GearInk, b"vsfs"),
     (Pass::Effects, b"evef"),
@@ -252,6 +296,7 @@ const PASSES: [(Pass, &[u8; 4]); 7] = [
     (Pass::Ink, b"svsi"),
     (Pass::Ground, b"svsg"),
     (Pass::Cutouts, b"svsc"),
+    (Pass::Quay, b"qvqf"),
 ];
 
 fn setup(
@@ -324,6 +369,7 @@ fn setup(
     for (i, ([w, hgt], mips)) in maps
         .iter()
         .chain([&font, &panel, &store, &arsenal, &fossil, &wordmark])
+        .chain(rogue_shooter_exact::vr::harbor_maps().iter())
         .enumerate()
     {
         let id = i as u32 + 8;
@@ -384,12 +430,12 @@ fn setup(
         },
     ));
     layout.push(BindingLayout {
-        binding: 14,
+        binding: 17,
         visibility: Stages::Fragment,
         kind: BindingKind::Sampler,
     });
     bindings.push(Binding {
-        binding: 14,
+        binding: 17,
         resource: BindingResource::Sampler(h(0)),
     });
     commands.extend([
@@ -670,7 +716,7 @@ pub fn frame(
     });
     commands.push(BeginRenderPass(PassDesc {
         pass: eye,
-        reads: (8..=20).map(h).collect(),
+        reads: (8..=23).map(h).collect(),
         colors: vec![ColorAttachment {
             view: h(if msaa { color + 2 } else { color }),
             resolve: msaa.then(|| h(color)),
@@ -749,8 +795,15 @@ pub fn frame(
         draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
     }
     // Draw the expensive terrain after foreground occluders, then the sky.
-    commands.push(pipeline(Pass::Ground));
-    single(&mut commands, TERRAIN);
+    if combat.0.practice.is_some() {
+        commands.push(pipeline(Pass::Quay));
+        for (mesh, span) in &scene.quay {
+            draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
+        }
+    } else {
+        commands.push(pipeline(Pass::Ground));
+        single(&mut commands, TERRAIN);
+    }
     commands.push(pipeline(Pass::Gear));
     single(&mut commands, SKY);
     if menu.open {

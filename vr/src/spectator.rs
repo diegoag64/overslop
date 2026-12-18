@@ -131,6 +131,7 @@ impl Renderer {
         let p = shot.input.head;
         let head = [p.right(), p.up(), p.forward(), p.position].map(|v| [v.x, v.y, v.z, 0.]);
         self.scene.populate(
+            shot.combat.practice.as_ref().map(|p| &p.live),
             shot.tick,
             &shot.body,
             shot.view.origin,

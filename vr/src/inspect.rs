@@ -96,6 +96,13 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "solo-owned",
         "solo-results",
         "solo-retry",
+        "crosswind-menu",
+        "crosswind-countdown",
+        "crosswind-teams",
+        "crosswind-duel",
+        "crosswind-scores",
+        "crosswind-ffa",
+        "crosswind-finish",
     ]
     .into_iter()
     .enumerate()
@@ -578,8 +585,14 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label.starts_with("solo-") {
             solo_pose(basin, &mut pair, label)?;
         }
+        if label.starts_with("crosswind-") {
+            crosswind_pose(basin, &mut pair, label)?;
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if label == "crosswind-duel" && basin.player.combat.hit_age != 0 {
+            return Err("tracked shot missed the practice courier. fix: check muzzle alignment and match contacts".into());
+        }
         if label.starts_with("solo-") {
             let run = &basin.player.combat;
             let ok = match label {
@@ -612,6 +625,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 | "round-warning"
                 | "map-pin"
                 | "map-route"
+                | "crosswind-duel"
         ) {
             let shot = spectator::Snapshot::capture(basin, &pair);
             let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
@@ -802,6 +816,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         }
         if extra.is_none()
             && !label.starts_with("solo-")
+            && !label.starts_with("crosswind-")
             && !label.starts_with("combo-")
             && !label.starts_with("map-")
             && !label.starts_with("pause")
@@ -1031,6 +1046,102 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     Ok(())
 }
 
+fn crosswind_pose(b: &mut Basin, pair: &mut StereoFrame, label: &str) -> Result<()> {
+    use exact_game_core::math::Vec3;
+    use host::input::XrButton::*;
+    use rogue_shooter_exact::crosswind::session::PracticeInput;
+    let submissions = pair.submissions;
+    *pair = synthetic();
+    pair.submissions = submissions;
+    pair.time = xr::Time::from_nanos(b.previous.unwrap_or_default() + 16_666_667);
+    for (i, hand) in pair.input.hands.iter_mut().enumerate() {
+        hand.active = true;
+        hand.tracked = true;
+        hand.grip.position = Vec3::new(if i == 0 { -0.27 } else { 0.24 }, -0.26, -0.45);
+        hand.aim.position = hand.grip.position;
+    }
+    if matches!(label, "crosswind-menu" | "crosswind-ffa") {
+        b.pause = pause::Pause::home();
+        b.player = Default::default();
+    }
+    let mut step = |buttons, y| -> Result<()> {
+        aim_board(&mut pair.input.hands[1], 640., y);
+        pair.input.hands[1].buttons = buttons;
+        b.frames(pair, true)?;
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+        Ok(())
+    };
+    match label {
+        "crosswind-menu" => {
+            step(0, 750.)?;
+            step(Trigger.bit(), 750.)?;
+            pair.input.hands[1].buttons = 0;
+            aim_board(&mut pair.input.hands[1], 640., 300.);
+        }
+        "crosswind-countdown" | "crosswind-ffa" => {
+            let y = if label == "crosswind-ffa" { 395. } else { 300. };
+            if label == "crosswind-ffa" {
+                step(0, 750.)?;
+                step(Trigger.bit(), 750.)?;
+            }
+            step(0, y)?;
+            step(Trigger.bit(), y)?;
+            pair.input.hands[1].buttons = 0;
+            pair.input.hands[1].aim.rotation = exact_game_core::math::Quat::IDENTITY;
+        }
+        "crosswind-scores" => pair.input.hands[1].buttons = Primary.bit(),
+        _ => {}
+    }
+    if label == "crosswind-menu" {
+        return Ok(());
+    }
+    let Some(mut session) = b.player.combat.practice.take() else {
+        return Err(format!("missing match at {label}. fix: check Crosswind menu input").into());
+    };
+    let ticks = match label {
+        "crosswind-teams" => 380,
+        "crosswind-ffa" => 410,
+        "crosswind-finish" => 30_000,
+        _ => 0,
+    };
+    for t in 0..ticks {
+        if session.live.winner.is_some() {
+            break;
+        }
+        session.practice_tick(PracticeInput {
+            movement: if t < 338 { [0., 0.73] } else { [0.; 2] },
+            ..Default::default()
+        });
+    }
+    if (label == "crosswind-finish" && session.live.winner.is_none())
+        || (label == "crosswind-ffa"
+            && session.live.mode != rogue_shooter_exact::crosswind::Mode::FreeForAll)
+    {
+        return Err("wrong practice result. fix: check bot simulation and mode selection".into());
+    }
+    if label == "crosswind-duel" {
+        // Place two couriers in the spawn lane, then fire with the tracked gun.
+        let m = &mut session.live;
+        let player = rogue_shooter_exact::crosswind::Match::new(m.mode, 8)
+            .unwrap()
+            .players[0];
+        m.players[0] = player;
+        for (i, x, y) in [(1, 0.22, 3.9), (2, -0.74, 5.8)] {
+            m.players[i].pawn = player.pawn;
+            m.players[i].pawn.pos += Vec3::new(x, y, 0.);
+            m.players[i].pawn.yaw = std::f32::consts::PI;
+            m.players[i].hp = 100;
+            m.players[i].respawn = 0;
+            m.players[i].shield = 0;
+        }
+        pair.input.hands[1].buttons = Trigger.bit();
+    }
+    b.inspection_time = session.live.tick as f32 / 60.;
+    b.player.sync_match(&session.live);
+    b.player.combat.practice = Some(session);
+    Ok(())
+}
+
 fn solo_pose(basin: &mut Basin, pair: &mut StereoFrame, label: &str) -> Result<()> {
     use host::input::XrButton as Button;
     if label == "solo-title" {
@@ -1244,6 +1355,135 @@ pub fn cliff_pose(left: &mut host::input::XrController) {
     q.y = s * v;
     q.z = -s * u;
     q.w = c * v;
+}
+
+#[test]
+fn crosswind_dpad_difficulty_restart_and_leave() {
+    use host::input::XrButton::*;
+    use rogue_shooter_exact::crosswind::{Difficulty, Mode};
+    let mut b = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    aim_board(&mut pair.input.hands[1], 640., 870.);
+    let mut tap = |b: &mut Basin, button: host::input::XrButton| {
+        let hand = usize::from(button == Primary);
+        for state in [0, button.bit(), 0] {
+            pair.input.hands[hand].buttons = state;
+            pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 11_111_111);
+            b.frames(&pair, false).unwrap();
+        }
+    };
+    for key in [
+        DpadDown, DpadDown, Primary, DpadDown, DpadDown, Primary, DpadUp, Primary,
+    ] {
+        tap(&mut b, key);
+    }
+    assert_eq!(
+        b.pause.practice(),
+        Some((Mode::FreeForAll, Difficulty::Veteran))
+    );
+    for key in [
+        DpadDown, DpadDown, DpadDown, DpadDown, Primary, DpadRight, Primary,
+    ] {
+        tap(&mut b, key);
+    }
+    assert!(!b.pause.open);
+    assert_eq!(
+        b.player.combat.practice.as_ref().unwrap().difficulty,
+        Difficulty::Veteran
+    );
+    for key in [DpadDown, DpadUp, Primary, DpadRight, Primary] {
+        tap(&mut b, key);
+    }
+    assert!(b.pause.at_home() && b.player.combat.practice.is_none());
+}
+
+#[test]
+fn crosswind_scores_respawn_and_rematch() {
+    use host::input::XrButton::*;
+    use rogue_shooter_exact::{
+        crosswind::{Difficulty, Mode},
+        vr::PausePage,
+    };
+    let mut b = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for label in [
+        "crosswind-menu",
+        "crosswind-countdown",
+        "crosswind-teams",
+        "crosswind-duel",
+        "crosswind-scores",
+    ] {
+        crosswind_pose(&mut b, &mut pair, label).unwrap();
+        b.frames(&pair, true).unwrap();
+        if label == "crosswind-duel" {
+            assert_eq!(b.player.combat.hit_age, 0);
+            assert!(b.player.feedback.pulses[1].is_some());
+        }
+    }
+    assert_eq!(b.pause.board.pause.unwrap().page, PausePage::Standings);
+    let tick = b.player.tick;
+    let mut tap = |b: &mut Basin, button| {
+        for press in [0, button] {
+            pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+            pair.input.hands[1].buttons = press;
+            b.frames(&pair, true).unwrap();
+        }
+    };
+    tap(&mut b, Primary.bit());
+    assert!(!b.pause.open);
+    assert_eq!(b.player.tick, tick);
+    let p = &mut b.player.combat.practice.as_mut().unwrap().live.players[0];
+    p.hp = 0;
+    p.respawn = 2;
+    tap(&mut b, 0);
+    assert_eq!(b.player.combat.health, 100);
+    assert!(b.player.combat.practice.as_ref().unwrap().live.players[0].shield > 0);
+    for label in ["crosswind-ffa", "crosswind-finish"] {
+        crosswind_pose(&mut b, &mut pair, label).unwrap();
+        b.frames(&pair, true).unwrap();
+    }
+    assert_eq!(b.pause.board.pause.unwrap().page, PausePage::Finish);
+    for press in [0, Primary.bit()] {
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+        pair.input.hands[1].buttons = press;
+        b.frames(&pair, true).unwrap();
+    }
+    assert!(!b.pause.open);
+    assert_eq!(
+        b.pause.practice(),
+        Some((Mode::FreeForAll, Difficulty::Standard))
+    );
+    assert_eq!(b.player.tick, 0);
+}
+
+#[test]
+fn crosswind_entry_and_cancel() {
+    use host::input::XrButton::*;
+    let mut b = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    let mut tick = |b: &mut Basin, y, button| {
+        aim_board(&mut pair.input.hands[1], 640., y);
+        pair.input.hands[1].buttons = button;
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+        b.frames(&pair, false).unwrap();
+    };
+    tick(&mut b, 750., 0);
+    tick(&mut b, 750., Trigger.bit());
+    assert!(
+        !b.pause.at_home(),
+        "Crosswind must open the local mode chooser"
+    );
+    tick(&mut b, 750., 0);
+    tick(&mut b, 750., Secondary.bit());
+    assert!(b.pause.at_home() && !b.player.combat.started);
 }
 
 #[test]
@@ -1750,7 +1990,16 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
     let scenes: &[&str] = if compare {
         &["off", "on"]
     } else {
-        &["spawn", "pool", "combat", "swing", "horde", "build", "map"]
+        &[
+            "spawn",
+            "pool",
+            "combat",
+            "swing",
+            "horde",
+            "build",
+            "map",
+            "crosswind",
+        ]
     };
     let (warmup, count) = if compare { (120, 270) } else { (30, 120) };
     let mut output = spectator::Output::default();
@@ -1796,6 +2045,30 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             pair.input.hands[1].active = true;
             pair.input.hands[1].tracked = true;
         }
+        if label == "crosswind" {
+            use rogue_shooter_exact::crosswind::{session::PracticeInput, Difficulty, Mode};
+            basin.pause = Default::default();
+            basin.player = player::Player::practice(Mode::Teams, Difficulty::Standard);
+            let mut session = basin.player.combat.practice.take().unwrap();
+            for _ in 0..355 {
+                session.practice_tick(PracticeInput {
+                    movement: [0., 0.65],
+                    ..Default::default()
+                });
+            }
+            basin.player.sync_match(&session.live);
+            basin.player.combat.practice = Some(session);
+            pair.input = synthetic().input;
+            for (i, h) in pair.input.hands.iter_mut().enumerate() {
+                h.active = true;
+                h.tracked = true;
+                h.grip.position = exact_game_core::math::Vec3::new(
+                    if i == 0 { -0.25 } else { 0.25 },
+                    -0.26,
+                    -0.47,
+                );
+            }
+        }
         if label == "build" {
             pair.input.hands[1].buttons = host::input::XrButton::Primary.bit();
         }
@@ -1810,6 +2083,10 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
                 SubmissionId(i as u64 * 2 + 1),
                 SubmissionId(i as u64 * 2 + 2),
             ];
+            if label == "crosswind" && frame > 1 {
+                pair.input.hands[0].stick.y = 1.;
+                pair.input.hands[1].buttons = host::input::XrButton::Trigger.bit();
+            }
             if label == "combat" {
                 // Repeat the point-blank chain, without resetting earlier debris.
                 pair.input.hands[1].stick.y = if frame == 0 { 1. } else { 0. };

@@ -33,6 +33,48 @@ struct Contact {
     kind: f32,
 }
 impl Effects {
+    pub fn practice_shot(
+        &mut self,
+        start: Point,
+        dir: Point,
+        p: rogue_shooter_exact::crosswind::Fighter,
+        kill: bool,
+    ) {
+        let end = [p.target.x, p.target.y, p.target.z];
+        let mut contacts = Vec::new();
+        if p.hit == 0
+            || (p.target - exact_game_core::math::Vec3::new(start[0], start[1], start[2])).length()
+                < 94.99
+        {
+            contacts.push(Contact {
+                pos: end,
+                damage: if p.hit != 0 {
+                    0
+                } else if p.alt {
+                    18
+                } else {
+                    9
+                },
+                kind: if kill {
+                    2.
+                } else if p.hit == 0 {
+                    1.
+                } else {
+                    0.
+                },
+            });
+        }
+        self.0.push(Shot {
+            start,
+            end,
+            dir,
+            age: 0,
+            element: f32::from(p.alt),
+            blast: None,
+            chain: [None; 3],
+            contacts,
+        });
+    }
     pub fn advance(&mut self) {
         self.0.retain_mut(|e| {
             e.age += 1;
@@ -364,56 +406,103 @@ pub fn instances(
     for &v in poses.shadows.iter().chain(shadows) {
         stamp(v);
     }
-    vr::atmosphere(head, &mut stamp);
-    for (b, &socket) in combat.horde.bots.iter().zip(&poses.sockets) {
-        if b.hp == 0 {
-            continue;
+    let arena = combat.practice.as_ref().map(|p| &p.live);
+    if let Some(m) = arena {
+        use exact_game_core::math::Vec3;
+        use rogue_shooter_exact::crosswind::{COUNTDOWN, NAMES};
+        let xyz = |v: Vec3| [v.x, v.y, v.z];
+        vr::harbor_pickups(m, |a, b, w, c| out.line(a, b, w, c, 1.));
+        for (i, p) in m.roster().iter().enumerate().skip(1) {
+            if !p.active() {
+                continue;
+            }
+            let rival = m.opponent(0, i);
+            let color = if rival { 0xff4056 } else { 0x43f4ef };
+            let eye = p.pawn.eye();
+            let dir = p.pawn.aim();
+            let start = poses.sockets[i];
+            if let Some(hook) = p.pawn.hook {
+                out.line(xyz(eye - Vec3::Z * 0.25), xyz(hook), 0.019, color, 1.);
+            }
+            if p.flash < 5 && p.shots > 0 {
+                if p.flash < 3 {
+                    let tip = xyz(Vec3::new(start[0], start[1], start[2]) + dir * 0.41);
+                    out.line(start, tip, 0.079, 0xffeaa4, 1.);
+                }
+                out.line(
+                    start,
+                    xyz(p.target),
+                    if p.alt { 0.068 } else { 0.032 },
+                    color,
+                    1. - p.flash as f32 / 5.,
+                );
+            }
+            if !menu
+                && m.tick >= COUNTDOWN
+                && m.players[0].active()
+                && (!rival || vr::visible_head(m, 0, i))
+            {
+                let mark = xyz(eye + Vec3::Z * 0.43);
+                if rival {
+                    out.push(323., mark, 2., ZERO, ZERO);
+                } else {
+                    out.push(325., mark, 1., ZERO, ZERO);
+                    out.text(mark, 1., NAMES[i], 324., 1.);
+                }
+            }
         }
-        let center = b.center();
-        let distance = (center[0] - head[0]).hypot(center[1] - head[1]);
-        if distance > 10. || b.hp < b.max_hp || b.charge > 0 {
-            let at = [b.x, b.y, b.z + b.height() * 1.15 + 0.18];
-            out.push(
-                306.,
-                at,
-                b.hp as f32 / b.max_hp as f32,
-                [f32::from(b.charge > 0), distance, 0.],
-                ZERO,
-            );
+    } else {
+        vr::atmosphere(head, &mut stamp);
+        for (b, &socket) in combat.horde.bots.iter().zip(&poses.sockets) {
+            if b.hp == 0 {
+                continue;
+            }
+            let center = b.center();
+            let distance = (center[0] - head[0]).hypot(center[1] - head[1]);
+            if distance > 10. || b.hp < b.max_hp || b.charge > 0 {
+                let at = [b.x, b.y, b.z + b.height() * 1.15 + 0.18];
+                out.push(
+                    306.,
+                    at,
+                    b.hp as f32 / b.max_hp as f32,
+                    [f32::from(b.charge > 0), distance, 0.],
+                    ZERO,
+                );
+            }
+            if b.charge == 0 && b.strike == 0 {
+                continue;
+            }
+            vr::strike(head, b, socket, |model, at, size, style, grade| {
+                if model == 31 {
+                    out.line(at, size, style, grade[0] as u32, 1.);
+                } else {
+                    out.push(303., at, grade[1], [size[0], style, grade[0]], ZERO);
+                }
+            });
         }
-        if b.charge == 0 && b.strike == 0 {
-            continue;
-        }
-        vr::strike(head, b, socket, |model, at, size, style, grade| {
-            if model == 31 {
-                out.line(at, size, style, grade[0] as u32, 1.);
+        vr::attacks(combat, |at, size, angle, style, [a, b]| {
+            if style == 0. {
+                out.line(at, size, a, b as u32, 1.);
             } else {
-                out.push(303., at, grade[1], [size[0], style, grade[0]], ZERO);
+                out.push(321., at, angle, size, [style, a, b]);
             }
         });
-    }
-    vr::attacks(combat, |at, size, angle, style, [a, b]| {
-        if style == 0. {
-            out.line(at, size, a, b as u32, 1.);
-        } else {
-            out.push(321., at, angle, size, [style, a, b]);
-        }
-    });
-    // Shared discharge contacts are independent of weapon impact traces.
-    for e in combat
-        .runner
-        .effects
-        .iter()
-        .filter(|e| e.kind == 5 && e.age < 33)
-    {
-        for i in (0..28).rev() {
-            out.push(
-                301.,
-                e.pos,
-                e.age as f32,
-                [5., e.amount as f32, e.element as f32],
-                [i as f32, 0., 0.],
-            );
+        // Shared discharge contacts are independent of weapon impact traces.
+        for e in combat
+            .runner
+            .effects
+            .iter()
+            .filter(|e| e.kind == 5 && e.age < 33)
+        {
+            for i in (0..28).rev() {
+                out.push(
+                    301.,
+                    e.pos,
+                    e.age as f32,
+                    [5., e.amount as f32, e.element as f32],
+                    [i as f32, 0., 0.],
+                );
+            }
         }
     }
     for shot in &combat.effects.0 {
@@ -466,7 +555,14 @@ pub fn instances(
         let d = (wrist[0] - head[0])
             .hypot(wrist[1] - head[1])
             .hypot(wrist[2] - head[2]);
-        if d > 0.29
+        if d > 0.29 && arena.is_some() && !casting {
+            wrist[2] -= 0.16;
+            out.push(313., wrist, 0., ZERO, ZERO);
+            out.text(wrist, 0., &format!("{} HP", combat.health), 314., 0.);
+            out.text(wrist, 0., "A SCORES", 314., 1.);
+        }
+        if arena.is_none()
+            && d > 0.29
             && combat.running()
             && (!casting || combat.drive.active > 0 || combat.drive.window > 0)
         {
@@ -507,7 +603,12 @@ pub fn instances(
             out.text(wrist, 0., &info, 314., 1.);
         }
     }
-    if !menu && combat.started && !combat.active() && !(combat.solo && combat.health == 0) {
+    if arena.is_none()
+        && !menu
+        && combat.started
+        && !combat.active()
+        && !(combat.solo && combat.health == 0)
+    {
         let won = combat.health > 0;
         let starting = combat.wave == 0;
         out.push(309., head, f32::from(won), ZERO, ZERO);
@@ -540,9 +641,20 @@ pub fn instances(
     let boss = &combat.horde.bots[0];
     // Options draws a texture on the same board instead of the parent sheet.
     let board = view.board.filter(|_| !options_open);
-    if board.is_some() || (!menu && combat.running() && boss.hp > 0 && boss.kind >= 12) {
+    if (!menu && arena.is_some())
+        || board.is_some()
+        || (!menu && combat.running() && boss.hp > 0 && boss.kind >= 12)
+    {
         let kind = if board.is_some() { 320. } else { 322. };
-        let overlay = if let Some(sheet) = board.and_then(|board| board.pause) {
+        let sheet = board.and_then(|b| b.pause);
+        let overlay = if let Some(m) = arena.filter(|_| {
+            !menu
+                || sheet.is_some_and(|s| {
+                    matches!(s.page, vr::PausePage::Standings | vr::PausePage::Finish)
+                })
+        }) {
+            vr::arena_overlay(m, menu, sheet.is_some_and(|s| s.frame))
+        } else if let Some(sheet) = sheet {
             sheet.overlay(combat)
         } else {
             combat.arsenal.overlay(board.is_some_and(|b| b.using_pad()))

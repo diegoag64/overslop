@@ -1,6 +1,7 @@
 //! Run menu. Keep it and its input edges out of the combat simulation.
 use super::{settings::Menu, shop::Board};
 use host::input::{XrButton as Button, XrInput};
+use rogue_shooter_exact::crosswind::{Difficulty, Mode};
 use rogue_shooter_exact::vr::{MapTarget, PausePage as Page, PauseSheet};
 
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
@@ -11,6 +12,7 @@ pub enum Action {
     Waypoint,
     Resume,
     Play,
+    Practice,
     Roam,
     Restart,
     End,
@@ -198,6 +200,17 @@ impl Pause {
             self.sheet.reveal += elapsed as f32 * 60. / 1_000_000_000.;
         }
     }
+    pub fn practice(&self) -> Option<(Mode, Difficulty)> {
+        self.sheet.mode.map(|mode| (mode, self.sheet.difficulty))
+    }
+    pub fn finish(&mut self) {
+        if self.sheet.page != Page::Finish {
+            self.page(Page::Finish);
+            self.open = true;
+            self.space = None;
+            self.board = Board::default();
+        }
+    }
     pub fn waypoint(&self) -> Option<[f32; 2]> {
         self.sheet.waypoint
     }
@@ -296,13 +309,16 @@ impl Pause {
         self.right_ready = r && !a && !back;
         let opening = !self.open;
         if opening {
-            if !menu && !self.wrist_request {
+            let scores = self.sheet.mode.is_some() && press && a;
+            if !menu && !self.wrist_request && !scores {
                 return Action::None;
             }
             self.open = true;
             self.root = Page::Run;
             self.from_wrist = self.wrist_request && !menu;
-            self.page(if self.from_wrist {
+            self.page(if scores {
+                Page::Standings
+            } else if self.from_wrist {
                 Page::Map
             } else {
                 Page::Run
@@ -325,6 +341,17 @@ impl Pause {
             action = Action::Navigate;
         } else if opening {
             action = Action::Navigate;
+        } else if matches!(self.sheet.page, Page::Standings | Page::Finish) {
+            self.board.beam = None;
+            if press || menu {
+                action = if self.sheet.page == Page::Standings {
+                    Action::Resume
+                } else if press && a {
+                    Action::Restart
+                } else {
+                    Action::End
+                };
+            }
         } else if !self.sheet.ready() {
             // Consume held controls during the results reveal.
             self.board.point(input, r);
@@ -375,7 +402,15 @@ impl Pause {
             } else if self.neutral && y.abs() > 0.72 {
                 let count = self.sheet.labels().len();
                 self.sheet.row = if home {
-                    if sideways {
+                    if self.sheet.row == 4 {
+                        if y > 0. && !sideways {
+                            2
+                        } else {
+                            4
+                        }
+                    } else if !sideways && y < 0. && self.sheet.row >= 2 {
+                        4
+                    } else if sideways {
                         self.sheet.row / 2 * 2 + usize::from(y < 0.)
                     } else {
                         self.sheet.row % 2 + 2 * usize::from(y < 0.)
@@ -408,6 +443,25 @@ impl Pause {
                     (Page::Home, 1) => action = Action::Roam,
                     (Page::Home, 2) => self.page(Page::Guide),
                     (Page::Home, 3) => options.begin(),
+                    (Page::Home, 4) => self.page(Page::Practice),
+                    (Page::Practice, 0 | 1) => {
+                        self.sheet.mode = Some(if self.sheet.row == 0 {
+                            Mode::Teams
+                        } else {
+                            Mode::FreeForAll
+                        });
+                        action = Action::Practice;
+                    }
+                    (Page::Practice, 2) => {
+                        self.sheet.difficulty = match self.sheet.difficulty {
+                            Difficulty::Standard => Difficulty::Veteran,
+                            Difficulty::Veteran => Difficulty::Relaxed,
+                            Difficulty::Relaxed => Difficulty::Standard,
+                        }
+                    }
+                    (Page::Run, 2) if self.sheet.mode.is_some() => self.page(Page::Standings),
+                    (Page::Run, 3) if self.sheet.mode.is_some() => self.page(Page::Restart),
+                    (Page::Run, 4) if self.sheet.mode.is_some() => self.page(Page::End),
                     (Page::Results, 1) => action = Action::End,
                     (Page::Run, 0) => action = Action::Resume,
                     (Page::Run, 1) => {
@@ -431,11 +485,12 @@ impl Pause {
             self.board.pause = Some(self.sheet);
         } else if matches!(
             action,
-            Action::Play | Action::Roam | Action::Restart | Action::Resume
+            Action::Practice | Action::Play | Action::Roam | Action::Restart | Action::Resume
         ) {
             if action != Action::Resume {
                 self.sheet.waypoint = None;
             }
+            self.page(Page::Run);
             self.open = false;
             self.board = Board::default();
             self.sheet.pointer = None;

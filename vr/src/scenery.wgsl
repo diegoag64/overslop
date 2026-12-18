@@ -72,6 +72,7 @@ fn display(o:Scenery,c:vec3f)->vec4f {
 }
 @fragment fn si(o:Scenery)->@location(0) vec4f {
     if o.info.z<=0. {discard;}
+    if o.info.y>=200. && o.info.y<208. && o.params.z>0. {return display(o,unpack(o.params.z));}
     if creature(o.info.y) && arrivalAge()<24. && arrival(o)<.045 {discard;}
     return display(o,scatter(vec3f(.049,.058,.092),o.world,length(o.world-eye()),o.clip.xy));
 }
