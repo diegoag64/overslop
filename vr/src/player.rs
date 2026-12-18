@@ -3,6 +3,8 @@ use rogue_shooter_exact::motion::{Control, Motion};
 
 #[derive(Default)]
 pub struct Player {
+    pub combat: super::combat::Combat,
+    start_ready: bool,
     pub body: Motion,
     yaw: f32,
     anchor: Option<(u32, [f32; 3])>,
@@ -25,6 +27,8 @@ pub struct View {
 
 impl Player {
     fn cancel(&mut self) {
+        self.combat.cancel();
+        self.start_ready = false;
         self.remainder = 0;
         self.body.vx = 0.;
         self.body.vy = 0.;
@@ -55,8 +59,14 @@ impl Player {
         };
         let [left, right] = input.hands;
         let tracked = active && right.active && right.tracked;
+        let mut shoot = false;
         let mut anchor = self.anchor.map_or([0.; 3], |a| a.1);
         if tracked {
+            let start = right.down(XrButton::Primary);
+            if start && self.start_ready {
+                self.combat.start(&self.body);
+            }
+            self.start_ready = !start;
             let x = right.stick.x;
             if x.abs() < 0.35 {
                 self.turn_ready = true;
@@ -81,19 +91,29 @@ impl Player {
                 self.flash_until = 0;
             } else if self.fire_ready && fire {
                 self.flash_until = now + 85_000_000;
+                shoot = true;
             }
             self.swap_ready = !swap;
             self.fire_ready = !fire;
         } else {
+            self.combat.cancel();
+            self.start_ready = false;
             self.turn_ready = false;
             self.fire_ready = false;
             self.swap_ready = false;
             self.flash_until = 0;
         }
-        if active && left.active && left.tracked {
+        let view = self.view(anchor, right, tracked, now);
+        if shoot {
+            self.combat.aim(&view);
+        }
+        if active {
             let stick = left.stick;
+            let walking = left.active && left.tracked;
             let length = stick.x.hypot(stick.y);
-            if length < 0.18 {
+            if !walking {
+                self.walk_ready = false;
+            } else if length < 0.18 {
                 self.walk_ready = true;
             }
             let gain = if self.walk_ready && length > 0.18 {
@@ -107,6 +127,12 @@ impl Player {
             self.remainder += elapsed * 60;
             while self.remainder >= 1_000_000_000 {
                 self.remainder -= 1_000_000_000;
+                self.combat.step(&self.body);
+                if !walking || (self.combat.started && self.combat.health == 0) {
+                    self.body.vx = 0.;
+                    self.body.vy = 0.;
+                    continue;
+                }
                 self.tick = self.tick.wrapping_add(1);
                 let before = self.body;
                 self.body.step(Control {
@@ -128,6 +154,15 @@ impl Player {
             self.body.vy = 0.;
             self.remainder = 0;
         }
+        self.view(anchor, right, tracked, now)
+    }
+    fn view(
+        &self,
+        anchor: [f32; 3],
+        right: host::input::XrController,
+        tracked: bool,
+        now: i64,
+    ) -> View {
         let (s, c) = self.yaw.sin_cos();
         let [x, y, z] = anchor;
         let origin = [
@@ -218,5 +253,104 @@ mod tests {
         input.hands[1].tracked = true;
         input.hands[1].buttons = XrButton::Trigger.bit();
         assert!(!player.update(&input, true, 3, 260_000_000).firing);
+    }
+}
+
+#[cfg(test)]
+mod combat_tests {
+    use super::*;
+    fn setup() -> (Player, XrInput) {
+        let mut p = Player::default();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        input.hands[1].active = true;
+        input.hands[1].tracked = true;
+        input.hands[1].grip.position.z = -0.35;
+        p.update(&input, true, 1, 0);
+        input.hands[1].buttons = XrButton::Primary.bit();
+        p.update(&input, true, 1, 17_000_000);
+        assert_eq!(p.combat.horde.remaining(), 9);
+        input.hands[1].buttons = 0;
+        p.update(&input, true, 1, 34_000_000);
+        (p, input)
+    }
+    #[test]
+    fn snap_turn_aims_from_controller_and_each_press_hits_once() {
+        let (mut p, mut input) = setup();
+        let h = &mut p.combat.horde;
+        *h = Default::default();
+        let b = &mut h.bots[0];
+        b.kind = 2;
+        b.hp = 60;
+        b.max_hp = 60;
+        b.x = 2.5;
+        b.y = 4.330127;
+        b.z = p.body.eye() + 0.102 - b.height() / 2.;
+        input.hands[1].stick.x = 1.;
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        p.update(&input, true, 1, 51_000_000);
+        assert_eq!(p.combat.horde.bots[0].hp, 24);
+        p.update(&input, true, 1, 68_000_000);
+        assert_eq!(p.combat.horde.bots[0].hp, 24);
+        input.hands[1].buttons = 0;
+        p.update(&input, true, 1, 85_000_000);
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        p.update(&input, true, 1, 102_000_000);
+        assert_eq!(p.combat.horde.remaining(), 0);
+        assert!(!p.combat.active());
+    }
+    #[test]
+    fn arc_comet_chains_from_the_muzzle() {
+        let (mut p, mut input) = setup();
+        input.hands[1].buttons = XrButton::Secondary.bit();
+        p.update(&input, true, 1, 51_000_000);
+        p.combat.horde = Default::default();
+        for (i, b) in p.combat.horde.bots[..2].iter_mut().enumerate() {
+            b.kind = 2;
+            b.hp = 50;
+            b.max_hp = 50;
+            b.x = i as f32 * 2.;
+            b.y = 5.;
+            b.z = p.body.eye() + 0.099 - b.height() / 2.;
+        }
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        p.update(&input, true, 1, 68_000_000);
+        assert_eq!(p.combat.horde.bots[0].hp, 28);
+        assert_eq!(p.combat.horde.bots[1].hp, 39);
+    }
+    #[test]
+    fn focus_loss_cancels_pending_shot_and_freezes_wave() {
+        let (mut p, mut input) = setup();
+        let before = p.combat.horde;
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        p.update(&input, true, 1, 35_000_000);
+        for i in 1..100 {
+            p.update(&input, false, 2, 35_000_000 + i * 20_000_000);
+        }
+        p.update(&input, true, 3, 2_035_000_000);
+        assert_eq!(p.combat.horde, before);
+        assert_eq!(p.combat.health, 100);
+    }
+    #[test]
+    fn incoming_damage_defeat_and_restart() {
+        let (mut p, mut input) = setup();
+        for i in 3..=3600 {
+            p.update(&input, true, 1, i * 17_000_000);
+            if p.combat.health == 0 {
+                break;
+            }
+        }
+        assert_eq!(p.combat.health, 0);
+        input.hands[1].buttons = XrButton::Primary.bit();
+        p.update(&input, true, 1, 62_000_000_000);
+        assert_eq!(p.combat.health, 0);
+        input.hands[1].buttons = 0;
+        p.update(&input, true, 1, 62_020_000_000);
+        input.hands[1].buttons = XrButton::Primary.bit();
+        p.update(&input, true, 1, 62_040_000_000);
+        assert_eq!(p.combat.health, 100);
+        assert_eq!(p.combat.horde.remaining(), 9);
     }
 }

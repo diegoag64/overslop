@@ -4,7 +4,7 @@ use exact_gpu_device::*;
 use Command::*;
 
 // A depth-tested pulse along the bore. The shader places it at the active muzzle.
-fn tracer() -> rogue_shooter_exact::vr::Mesh {
+fn tracer(tag: f32) -> rogue_shooter_exact::vr::Mesh {
     let mut vertices = Vec::new();
     for y in [0f32, 24.] {
         for (x, z) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
@@ -16,7 +16,7 @@ fn tracer() -> rogue_shooter_exact::vr::Mesh {
             vertices.extend([0, 0, 127, 0, 255, 220, 72, 0, 0, 0, 0, 0]);
         }
     }
-    let mut indices = Vec::new();
+    let mut indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
     for i in 0..4 {
         let j = (i + 1) % 4;
         indices.extend([i, j, j + 4, i, j + 4, i + 4]);
@@ -24,7 +24,7 @@ fn tracer() -> rogue_shooter_exact::vr::Mesh {
     rogue_shooter_exact::vr::Mesh {
         vertices,
         indices,
-        instances: vec![[0., 0., 0., 0., 1., 1., 1., -3., 0., 0., 0.]],
+        instances: vec![[0., 0., 0., 0., 1., 1., 1., tag, 0., 0., 0.]],
     }
 }
 
@@ -37,9 +37,19 @@ impl Scene {
     pub fn new(eye: [f32; 3]) -> Self {
         let mut scene = Self::default();
         let [vertices, indices, instances] = &mut scene.data;
-        for mesh in rogue_shooter_exact::vr::basin(eye)
+        let mut bolts = tracer(220.);
+        bolts.instances = (0..super::combat::SLOTS)
+            .map(|i| {
+                let mut instance = bolts.instances[0];
+                instance[7] += i as f32;
+                instance
+            })
+            .collect();
+        for mesh in rogue_shooter_exact::vr::enemies()
+            .chain([bolts])
+            .chain(rogue_shooter_exact::vr::basin(eye))
             .chain(rogue_shooter_exact::vr::weapons())
-            .chain([tracer()])
+            .chain([tracer(-3.), tracer(-4.)])
         {
             let base = (vertices.len() / 24) as u32;
             let start = (indices.len() / 4) as u32;
@@ -154,11 +164,12 @@ pub fn frame(
     key: ShaderKey,
     camera: host::EyeCamera,
     view: &super::player::View,
+    combat: (&super::combat::Combat, &[u8]),
     first: bool,
     readback: bool,
     eye: u32,
 ) -> Frame {
-    let length = 144;
+    let length = 144 + super::combat::BYTES as u32;
     let color = eye * 3;
     let depth = color + 1;
     let [width, height] = camera.size();
@@ -224,6 +235,7 @@ pub fn frame(
             .chain(view.gun.iter().flatten())
             .flat_map(|n| n.to_le_bytes()),
     );
+    bytes.extend_from_slice(combat.1);
     commands.push(WriteBuffer {
         buffer: h(1),
         offset: 0,
@@ -252,9 +264,12 @@ pub fn frame(
         SetVertexBuffer(0, h(0), 0, vertices.len() as u64),
         SetIndexBuffer(h(2), IndexFormat::Uint32, 0, indices.len() as u64),
     ]);
-    let weapons = scene.draws.len() - 3;
-    for (i, (indices, instances)) in scene.draws.iter().enumerate() {
-        if i >= weapons && !(view.weapon == Some(i - weapons) || (i == weapons + 2 && view.firing))
+    let weapons = scene.draws.len() - 4;
+    for (i, (indices, instances)) in scene.draws.iter().enumerate().skip(7) {
+        if i >= weapons
+            && !(view.weapon == Some(i - weapons)
+                || (i == weapons + 2 && view.firing)
+                || (i == weapons + 3 && view.weapon.is_some()))
         {
             continue;
         }
@@ -273,6 +288,25 @@ pub fn frame(
                 end: count,
             },
         ));
+    }
+    for (slot, b) in combat.0.horde.bots.iter().enumerate() {
+        if b.hp == 0 {
+            continue;
+        }
+        let mut emit = |mesh: usize| {
+            let (indices, instances) = &scene.draws[mesh];
+            commands.push(SetVertexBuffer(
+                1,
+                h(3),
+                (u64::from(instances.start) + slot as u64) * 44,
+                44,
+            ));
+            commands.push(DrawIndexed(indices.clone(), 0, Span { start: 0, end: 1 }));
+        };
+        emit(b.kind as usize);
+        if rogue_shooter_exact::vr::flight(b) >= 0. {
+            emit(6);
+        }
     }
     commands.push(EndRenderPass);
     if readback {

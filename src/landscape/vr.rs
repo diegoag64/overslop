@@ -1,5 +1,29 @@
 //! Static basin geometry shared with the independent Windows stereo client.
 use super::*;
+pub use crate::render::enemy_palette;
+
+pub fn flight(bot: &crate::enemies::Bot) -> f32 {
+    let travel = bot.flight_ticks();
+    if bot.charge == 0 || bot.charge > travel {
+        return -1.;
+    }
+    1. - bot.charge as f32 / travel as f32
+}
+
+// First-wave roster. The instance tag selects a slot in the shared pose table.
+pub fn enemies() -> impl Iterator<Item = Mesh> {
+    archive::field().take(6).enumerate().map(|(id, model)| {
+        let (vertices, indices) = model_data(&model.points(), &model.faces(), id, false);
+        let instances = (0..9)
+            .map(|i| [0., 0., 0., 0., 1., 1., 1., 201. + i as f32, 0., 0., 0.])
+            .collect();
+        Mesh {
+            vertices,
+            indices,
+            instances,
+        }
+    })
+}
 
 /// Walking radius covered by the static VR scene, in metres.
 pub const RANGE: f32 = 35.;

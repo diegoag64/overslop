@@ -1,3 +1,4 @@
+mod combat;
 mod draw;
 mod inspect;
 mod layout;
@@ -34,12 +35,14 @@ impl Basin {
             pair.time.as_nanos(),
         );
         let cameras = pair.cameras(0.045)?;
+        let combat = self.player.combat.paint();
         let frames = std::array::from_fn(|i| {
             draw::frame(
                 &self.scene,
                 self.key,
                 cameras[i],
                 &view,
+                (&self.player.combat, &combat),
                 self.first,
                 readback,
                 i as u32,

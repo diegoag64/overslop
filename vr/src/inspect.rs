@@ -46,6 +46,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "offset",
         "pool",
         "pool-shift",
+        "ready",
+        "wave",
+        "flight",
+        "attack",
     ]
     .into_iter()
     .enumerate()
@@ -58,15 +62,25 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if step >= 2 {
             let right = &mut pair.input.hands[1];
             right.active = true;
-            right.tracked = step < 5;
+            right.tracked = step < 5 || matches!(label, "ready" | "wave" | "flight" | "attack");
             right.grip.position.x = 0.30;
             right.grip.position.y = -0.24;
             right.grip.position.z = -0.43;
             right.buttons = match step {
                 3 => host::input::XrButton::Trigger.bit(),
                 4 => host::input::XrButton::Secondary.bit(),
+                _ if label == "wave" => host::input::XrButton::Primary.bit(),
                 _ => 0,
             };
+        }
+        if matches!(label, "ready" | "wave") {
+            basin.player.body = Default::default();
+            pair.input.head.position.x = 0.;
+            pair.input.head.position.y = 0.;
+            for (v, x) in pair.views.iter_mut().zip([-0.032, 0.032]) {
+                v.pose.position.x = x;
+                v.pose.position.y = 0.;
+            }
         }
         if label == "offset" {
             // Cancel a virtual sidestep with a physical lean. Both eyes must
@@ -88,6 +102,42 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             for (view, eye) in pair.views.iter_mut().zip([-0.032, 0.032]) {
                 view.pose.position.x = eye + shift;
                 view.pose.position.y = shift;
+            }
+        }
+        if label == "flight" {
+            for _ in 0..900 {
+                basin.player.combat.step(&basin.player.body);
+                if basin
+                    .player
+                    .combat
+                    .horde
+                    .bots
+                    .iter()
+                    .any(|b| rogue_shooter_exact::vr::flight(b) > 0.25)
+                {
+                    break;
+                }
+            }
+            if !basin
+                .player
+                .combat
+                .horde
+                .bots
+                .iter()
+                .any(|b| rogue_shooter_exact::vr::flight(b) > 0.25)
+            {
+                return Err("no incoming fire; fix: check enemy windup timing".into());
+            }
+        }
+        if label == "attack" {
+            for _ in 0..900 {
+                basin.player.combat.step(&basin.player.body);
+                if basin.player.combat.health < 100 {
+                    break;
+                }
+            }
+            if basin.player.combat.health == 100 {
+                return Err("no incoming damage; fix: check enemy pursuit".into());
             }
         }
         let frames = basin.frames(&pair, true)?;
@@ -117,7 +167,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
-        if !label.starts_with("pool") {
+        if !label.starts_with("pool") && !matches!(label, "flight" | "attack") {
             check(&images[0], &images[1], 2..=10)?;
         }
         if let Some(last) = previous.take() {

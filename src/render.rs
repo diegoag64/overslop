@@ -2,6 +2,8 @@
 mod air;
 mod cadence;
 mod cast;
+#[cfg(feature="vr")]
+pub use cast::enemy_palette;
 mod contact;
 mod coop_camera;
 mod courier;

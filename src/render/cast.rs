@@ -15,6 +15,16 @@ pub(super) const BUDGET: u64 = ((crate::enemies::CAPACITY * LINKS
     * ROWS) as u64;
 const LIBRARY: &[u8; 15 * RIG] = include_bytes!("../../assets/joints.bin");
 
+#[cfg(feature = "vr")]
+pub fn enemy_palette(b: &Bot, tick: u32, slot: usize) -> Vec<u8> {
+    let mut item = contact::creature(b, b.kind as usize);
+    let time = tick as f32 / 60. + slot as f32 * 0.529;
+    let mut frame = Frame::default();
+    let poses = solve(b, item, time, 42.);
+    frame.palette(&mut item, &poses);
+    frame.matrices
+}
+
 fn joints(kind: u8) -> impl Iterator<Item = Joint> {
     let base = kind as usize * RIG;
     LIBRARY[base + HEADER..base + RIG]

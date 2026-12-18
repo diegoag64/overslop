@@ -1,4 +1,5 @@
-struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f }
+struct Bot { at:vec4f, state:vec4f, mark:vec4f, joints:array<vec4f,96> }
+struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,9> }
 @group(0) @binding(0) var<uniform> view: View;
 struct Paint {
     @builtin(position) clip: vec4f,
@@ -16,6 +17,12 @@ struct Paint {
     if size.w < -1.5 {
         // Arsenal models are authored in centimetres around the barrel.
         let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
+        if size.w == -4. {
+            // A segmented health strip beside the grip, clear of both sights.
+            let pos=view.gun[3].xyz+axes*vec3f(point.x*12.-.089,point.y*.0003-.048,point.z*1.65);
+            let clip=view.clip*vec4f(pos,1.);
+            return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(210.,view.combat.w),pos,point.x*125.+.5);
+        }
         let pulse=size.w < -2.5;
         let muzzle=select(vec3f(0.,.17,.007),vec3f(0.,.44,.004),view.gun[3].w>.5);
         let offset=select(point*.01,point+muzzle,pulse)+vec3f(0.,.01,.095);
@@ -25,18 +32,48 @@ struct Paint {
         let rgb=unpack4x8unorm(paint).xyz;
         return Paint(view.clip*vec4f(pos,1.),select(rgb*rgb*light,rgb,pulse),vec3f(0.),vec2f(200.,0.),pos,0.);
     }
+    var base=at;
+    var vertex=point;
+    var faceNormal=unpack4x8snorm(face).xyz;
+    var scale=size.xyz;
+    var rgb=unpack4x8unorm(paint).xyz;
+    if size.w>=220. {
+        let slot=u32(size.w-220.);
+        let source=view.bots[slot].at.xyz+vec3f(0.,0.,view.bots[slot].state.x*.6);
+        let aim=view.bots[slot].mark;
+        let delta=aim.xyz-source;
+        let forward=normalize(delta+vec3f(.0001,0.,0.));
+        let side=normalize(cross(forward,select(vec3f(0.,0.,1.),vec3f(1.,0.,0.),abs(forward.z)>.95)));
+        let t=max(0.,aim.w-.19*(1.-point.y/24.));
+        base=vec4f(source+delta*t,0.);
+        vertex=(side*point.x+cross(forward,side)*point.z)*11.;
+        rgb=vec3f(1.5,.67,.12);
+    } else if size.w>=201. {
+        let slot=u32(size.w-201.);
+        base=view.bots[slot].at;
+        let state=view.bots[slot].state;
+        scale=vec3f(state.x);
+        let j=(paint>>24u)*3u;
+        let u=view.bots[slot].joints[j];
+        let v=view.bots[slot].joints[j+1u];
+        let w=view.bots[slot].joints[j+2u];
+        let rest=vec4f(point,1.);
+        vertex=vec3f(dot(u,rest),dot(v,rest),dot(w,rest));
+        faceNormal=vec3f(dot(u.xyz,faceNormal),dot(v.xyz,faceNormal),dot(w.xyz,faceNormal));
+        rgb=mix(rgb,vec3f(1.,.25,.06),state.z*.68);
+        rgb=mix(rgb,vec3f(1.),state.y);
+    }
     let grade=params.xy;
-    let c=cos(at.w); let s=sin(at.w);
+    let c=cos(base.w); let s=sin(base.w);
     let turn=mat2x2f(c,-s,s,c);
     let pool=size.w==30. && params.z>=3.;
-    let p=select(point,vec3f(point.x,point.z-.5,0.),pool)*size.xyz;
+    let p=select(vertex,vec3f(point.x,point.z-.5,0.),pool)*scale;
     let xy=turn*p.xy;
-    let world=at.xyz+vec3f(xy,p.z+dot(grade,xy));
-    let n=select(unpack4x8snorm(face).xyz,vec3f(0.,0.,1.),pool)/max(abs(size.xyz),vec3f(.001));
+    let world=base.xyz+vec3f(xy,p.z+dot(grade,xy));
+    let n=select(faceNormal,vec3f(0.,0.,1.),pool)/max(abs(scale),vec3f(.001));
     let normal=normalize(vec3f(turn*n.xy-grade*n.z,n.z));
     let sun=max(dot(normal,vec3f(-.48,-.36,.8)),0.);
     let light=vec3f(.41,.49,.64)+vec3f(.77,.65,.49)*sun;
-    let rgb=unpack4x8unorm(paint).xyz;
     let local=world-view.eye.xyz;
     // Z-up, +Y forward in the basin. OpenXR uses Y-up, -Z forward.
     let cy=cos(view.eye.w); let sy=sin(view.eye.w);
@@ -45,7 +82,8 @@ struct Paint {
     let trail=select(0.,bitcast<f32>(hull),size.w<0.);
     // Anchor procedural paint to the basin. Only projection and haze
     // depend on the tracking origin, which moves during stick locomotion.
-    return Paint(clip,rgb*rgb*light,world,vec2f(size.w,params.z),local,trail);
+    let hurt=max(view.combat.y*.32,select(0.,.45,view.combat.w<0.));
+    return Paint(clip,mix(rgb*rgb*light,vec3f(.69,.025,.014),hurt),world,vec2f(size.w,params.z),local,trail);
 }
 fn noise(p:vec2f)->f32{
     let i=floor(p);
@@ -58,6 +96,14 @@ fn noise(p:vec2f)->f32{
     let d=length(p.relative);
     let haze=1.-exp(-.0028*d);
     var color=p.color;
+    if p.surface.x==210. {
+        let hp=p.color.x;
+        let live=select(vec3f(.93,.16,.045),vec3f(.03,.9,.49),hp>.3);
+        var bar=select(vec3f(.028,.037,.061),live,p.trail<=hp);
+        bar=mix(bar,vec3f(1.),p.color.z);
+        if p.surface.y!=0. {bar=select(vec3f(1.,.025,.01),vec3f(.04,.84,1.),p.surface.y>0.);}
+        return vec4f(select(bar,vec3f(.01),fract(p.trail*10.)<.09),1.);
+    }
     if p.surface.x<0. {
         let wash=noise(p.world.xy*1.4);
         let flecks=noise(p.world.xy*13.);
