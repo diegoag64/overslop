@@ -220,22 +220,20 @@ OpenXR, the compositor, encoding and streaming.
 
 ## PR evidence
 
-Download the artifact from the latest successful **PCVR evidence** run
-on the pull request. Extract it and open `index.html` locally. The gallery
-pairs left and right eye views and includes both desktop comparison shots.
-`report.json` records the commit, test results, image checks and timings.
-Check the commit against the PR head. Live headset observations belong in
-the PR description and are separate from these offscreen results.
+Open the **Artifacts** tab on the pull request. The verification report
+shows tests, image checks and timings. The galleries pair left and right
+eye views by feature. The desktop comparison shows two reference frames.
+Live headset observations are separate from the synthetic results.
 
-On Windows, run `bun vr/evidence.mjs` at a clean commit to build a local
-archive in `vr/target/`. Install the Vulkan validation layer and use the
+On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the
+reports in `vr/target/`. Install the Vulkan validation layer and use the
 engine's pinned Bun for desktop inspection (set `EXACT_GAME_BUN` to its
 executable if needed). The script includes only files emitted by that
 inspection and selected diagnostics. New poses are included automatically.
 
-For the fork's `overslop-vr` branch, use `bun vr/evidence.mjs --stage`
-before pushing. This requires the GitHub CLI authenticated to the fork.
-It transfers the archive in a commit-specific unpublished draft. Push the
-same commit with `git push fork overslop-vr`. The workflow verifies the
-commit and checksums, uploads the artifact and removes the transfer draft.
-If the push arrived first, stage the matching commit and rerun the job.
+For the fork's `overslop-vr` branch, install GitHub's CLI extension once
+with `gh extension install github/gh-pr-artifact`. After pushing to the
+fork, run `bun vr/evidence.mjs --publish`. The script checks the remote
+branch, publishes Markdown reports with image attachments to PR #1 and
+associates each with the full commit ID. Reusing report names updates
+the same artifacts on later pushes.

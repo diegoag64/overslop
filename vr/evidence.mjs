@@ -1,13 +1,16 @@
 // Capture on the development GPU. Only explicitly selected synthetic data
 // crosses the machine boundary. Never package logs or tracked input.
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const repository = "diegoag64/overslop";
-const stage = process.argv.includes("--stage");
-function run(cmd, env = process.env) {
-  const result = Bun.spawnSync(cmd, { cwd: root, env, stderr: "inherit", stdout: "pipe", maxBuffer: 16 << 20 });
+const publish = process.argv.includes("--publish");
+const pr = `https://github.com/${repository}/pull/1`;
+if (process.argv.slice(2).some(a => a !== "--publish"))
+  throw Error("Unknown option; fix: use bun vr/evidence.mjs [--publish]");
+function run(cmd, env = process.env, cwd = root) {
+  const result = Bun.spawnSync(cmd, { cwd, env, stderr: "inherit", stdout: "pipe", maxBuffer: 16 << 20 });
   if (result.exitCode !== 0) {
     console.error(result.stdout.toString());
     throw Error(`Command failed; fix: check the output of ${cmd.join(" ")}`);
@@ -19,8 +22,9 @@ const commit = git("rev-parse", "HEAD");
 function checkSource() {
   if (git("status", "--porcelain") || git("rev-parse", "HEAD") !== commit)
     throw Error("Source changed; fix: commit the intended changes before capturing evidence");
-  if (stage && git("branch", "--show-current") !== "overslop-vr")
-    throw Error("Unexpected branch; fix: stage only from overslop-vr");
+  if (publish && (git("branch", "--show-current") !== "overslop-vr" ||
+      git("rev-parse", "fork/overslop-vr") !== commit))
+    throw Error("Unexpected branch; fix: push the tested overslop-vr commit to the fork first");
 }
 checkSource();
 const target = join(import.meta.dir, "target");
@@ -75,31 +79,62 @@ const report = {
   scope: "Synthetic poses, Windows Vulkan, 64 mm eye separation. Validation enabled during inspection. Timings exclude readback, validation, OpenXR, encoding and streaming. No live headset measurements.",
 };
 put("report.json", JSON.stringify(report, null, 2)+"\n");
-const escape = s => s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-const gallery = (title, left, right) => `<section id="${title}"><h2>${title}</h2><div>${[left,right].map(name =>
-  `<a href="${name}.png"><img loading="lazy" alt="${name}" src="${name}.png">${name}</a>`).join("")}</div></section>`;
-put("index.html", `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>OVERSLOP · PCVR evidence</title>
-<style>body{background:#11192c;color:#f9f6e7;font:16px/1.55 system-ui;margin:3vw auto;width:94%;max-width:1500px}h1,h2{color:#ffc545}h2{text-transform:capitalize}div{display:grid;grid-template-columns:1fr 1fr;gap:1rem}img{display:block;width:100%}a{color:#72eadb;margin-right:.6rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}</style>
-<h1>OVERSLOP · PCVR · High</h1><p>${commit} · ${report.captured}</p>
-<p>${report.scope}</p><p>${report.build} · ${escape(result)}</p>
-<pre>${escape(timings.join("\n"))}</pre>
-<details><summary>Tests and rendering checks</summary><pre>${escape([...tests,...metrics].join("\n"))}</pre></details>
-<h2>${poses.length} stereo pairs</h2><p>Left eye (0) and right eye (1). Select an image to open the full resolution.</p>
-<nav>${poses.map(p=>`<a href="#${p}">${p}</a>`).join(" ")}</nav>
-${poses.map(p=>gallery(p,p+"-0",p+"-1")).join("")}
-${gallery("desktop","desktop-start","desktop-settled")}`);
-put("SHA256SUMS", readdirSync(out).sort().map(name =>
-  new Bun.CryptoHasher("sha256").update(readFileSync(join(out,name))).digest("hex")+"  "+name+"\n").join(""));
-const zip = join(dir, "evidence.zip");
-run(["tar.exe", "-a", "-cf", zip, "-C", out, ...readdirSync(out)]);
-console.log(result, poses.length, "pairs", ...timings, zip);
-if (stage) {
+
+const reports = [];
+function add(name, body, attachments = []) {
+  const file = name.replaceAll(" ", "-").toLowerCase() + ".md";
+  put(file, `# ${name}\n\nHigh · Windows Vulkan · ${commit.slice(0, 8)} · ${report.captured}\n\n${body}\n`);
+  reports.push({ name, file, attachments });
+}
+const table = timings.map(line => {
+  const [, scene, median, p95] = line.match(/^(\w+) .*median ([\d.]+) ms, p95 ([\d.]+) ms$/);
+  return `| ${scene} | ${median} | ${p95} |`;
+});
+const details = (label, values) => `<details><summary>${label}</summary>\n\n~~~text\n${values.join("\n")}\n~~~\n\n</details>`;
+add("PCVR verification", [
+  report.build + ". The inspection captured " + poses.length + " stereo pairs.",
+  "**" + result.split(";")[0].replace("test result: ok. ", "") + "** · " +
+    tests.filter(t => t.endsWith("ignored")).length + " skipped",
+  report.scope,
+  "## Offscreen stereo performance",
+  "2048 × 2048 per eye. Each scene uses 30 warmup pairs and 120 measured pairs.",
+  ["| Scene | Median (ms) | p95 (ms) |", "| --- | ---: | ---: |", ...table].join("\n"),
+  details("Test results", tests),
+  details("Rendering, traversal and controller checks", metrics),
+  "## Desktop comparison",
+  ...desktop.map(s => `### ${s.name} · tick ${s.ticks}\n\n![Desktop ${s.name}](./desktop-${s.name}.png)\n\n${details("Image metrics", [s.hash, JSON.stringify(s.metrics, null, 2)])}`),
+].join("\n\n"), desktop.map(s => "desktop-" + s.name + ".png"));
+
+const groups = [
+  ["Controls and equipment", "controls graphics preview cancel radar", "Compare the bindings page, graphics preview, cancellation and launcher radar."],
+  ["Grappling", "hook-gloves hook-idle hook-aim hook-cast hook-swing hook-release", "Compare gloves and equipment at the same pose, then follow the sight, attachment, swing and release."],
+  ["Basin and water", "basin lean offset pool pool-shift animated", "Check the fence disparity, world-locked surfaces, pool stability during a 1 mm shift and waterfall motion."],
+  ["District travel", "district-west district-east district-court district-return", "The same scene visits the west, east and closed Court gates before returning to spawn."],
+  ["Weapons and reloads", "sidewinder comet yellowjacket solar void wildfire fang breacher reload", "Compare all eight weapons and the Breacher reload."],
+  ["Firing and impacts", "fire range contact debris", "Follow the muzzle flash, Arc Comet chain hit and lingering debris."],
+  ["Combat and tracking", "lost ready wave flight attack far clear down", "Check tracking recovery, incoming fire, distant enemies and both replay prompts."],
+];
+const remaining = new Set(poses);
+for (const [topic, labels, caption] of [...groups, ["Additional captures", "", "Additional inspection poses."]]) {
+  const selected = labels ? labels.split(" ").filter(p => remaining.delete(p)) : [...remaining];
+  if (!selected.length) continue;
+  const rows = selected.map(p => {
+    const title = p.replaceAll("-", " ");
+    return `### ${title}\n\n| Left eye | Right eye |\n| --- | --- |\n| ![${title} left](./${p}-0.png) | ![${title} right](./${p}-1.png) |`;
+  });
+  add("PCVR " + topic, [caption, "Synthetic views with 64 mm eye separation.", ...rows].join("\n\n"),
+      selected.flatMap(p => [p+"-0.png", p+"-1.png"]));
+}
+
+console.log(result, poses.length, "pairs", reports.length, "reports", out);
+if (publish) {
   checkSource();
-  // An unpublished, SHA-specific transfer. The Actions job removes it
-  // after uploading the artifact. No captures enter the source history.
-  const tag = "pcvr-evidence-"+commit;
-  run(["gh","release","create",tag,zip,"--repo",repository,"--draft","--target","overslop-vr",
-    "--title",tag,"--notes","Temporary transfer for the PCVR evidence workflow. Do not publish."]);
-  console.log("Staged",commit,"for the next push to fork/overslop-vr");
+  if (git("ls-remote", "fork", "refs/heads/overslop-vr").split(/\s/)[0] !== commit)
+    throw Error("Remote changed; fix: capture the current PR head");
+  for (const { name, file, attachments } of reports) {
+    console.log("Publishing", name);
+    console.log(run(["gh", "pr-artifact", "publish", pr, "--commit", commit,
+      "--name", name, "--body-file", file, ...attachments.flatMap(image => ["--attach", "./"+image])],
+      process.env, out));
+  }
 }
