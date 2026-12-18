@@ -1,13 +1,14 @@
 //! Run menu. Keep it and its input edges out of the combat simulation.
 use super::{settings::Menu, shop::Board};
 use host::input::{XrButton as Button, XrInput};
-use rogue_shooter_exact::vr::{PausePage as Page, PauseSheet};
+use rogue_shooter_exact::vr::{MapTarget, PausePage as Page, PauseSheet};
 
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
 pub enum Action {
     #[default]
     None,
     Navigate,
+    Waypoint,
     Resume,
     Restart,
     End,
@@ -18,6 +19,10 @@ pub struct Pause {
     pub open: bool,
     pub board: Board,
     sheet: PauseSheet,
+    wrist_arm: bool,
+    roll_start: Option<(i64, i64)>,
+    wrist_request: bool,
+    from_wrist: bool,
     space: Option<(u64, u32)>,
     menu_ready: bool,
     right_ready: bool,
@@ -61,7 +66,7 @@ mod tests {
         tap(&mut pause, &mut menu, 0, a, 0., 0.);
         assert!(!menu.open && pause.open);
         assert_ne!(menu.quality, original);
-        for _ in 0..2 {
+        for _ in 0..3 {
             tap(&mut pause, &mut menu, 0, 0, 0., -1.);
         }
         tap(&mut pause, &mut menu, 0, a, 0., 0.);
@@ -77,6 +82,62 @@ mod tests {
 }
 
 impl Pause {
+    pub fn waypoint(&self) -> Option<[f32; 2]> {
+        self.sheet.waypoint
+    }
+
+    // The left controller's local +X points out of the palm. Require a
+    // deliberate roll near the head and a neutral wrist before rearming.
+    pub fn wrist(&mut self, pair: &host::StereoFrame, available: bool) {
+        self.wrist_request = false;
+        let input = &pair.input;
+        let [left, right] = input.hands;
+        if self.open
+            || !available
+            || !pair.focused
+            || !input.head_tracked
+            || !left.tracked
+            || !left.active
+        {
+            self.roll_start = None;
+            self.wrist_arm = false;
+            return;
+        }
+        if self.space != Some((pair.focus_epoch, input.recenters)) {
+            self.roll_start = None;
+            self.wrist_arm = false;
+        }
+        let roll = left.aim.right().y;
+        if roll < 0.38 {
+            self.wrist_arm = true;
+        }
+        let delta = left.grip.position - input.head.position;
+        let ahead = delta.dot(input.head.forward());
+        if !self.wrist_arm
+            || roll < 0.74
+            || !(0.2..0.82).contains(&ahead)
+            || !(-0.39..0.16).contains(&delta.y)
+            || delta.dot(input.head.right()).abs() > 0.5
+            || left.down(Button::Trigger)
+            || right.down(Button::Trigger)
+            || right.down(Button::Primary)
+        {
+            self.roll_start = None;
+            return;
+        }
+        let now = pair.time.as_nanos();
+        let (start, last) = self.roll_start.get_or_insert((now, now));
+        if !(0..=100_000_000).contains(&now.saturating_sub(*last)) {
+            *start = now;
+        }
+        *last = now;
+        if now.saturating_sub(*start) >= 350_000_000 {
+            self.wrist_request = true;
+            self.wrist_arm = false;
+            self.roll_start = None;
+        }
+    }
+
     fn page(&mut self, page: Page) {
         self.sheet.page = page;
         self.sheet.row = 0;
@@ -118,11 +179,16 @@ impl Pause {
         self.right_ready = r && !a && !back;
         let opening = !self.open;
         if opening {
-            if !menu {
+            if !menu && !self.wrist_request {
                 return Action::None;
             }
             self.open = true;
-            self.page(Page::Run);
+            self.from_wrist = self.wrist_request && !menu;
+            self.page(if self.from_wrist {
+                Page::Map
+            } else {
+                Page::Run
+            });
             self.sheet.started = started;
             self.board.place(input);
         } else if changed {
@@ -140,6 +206,25 @@ impl Pause {
             action = Action::Navigate;
         } else if opening {
             action = Action::Navigate;
+        } else if self.sheet.page == Page::Map {
+            let (xy, click) = self.board.point(input, r);
+            self.sheet.pointer = xy;
+            let target = xy.and_then(MapTarget::at);
+            if menu || (press && back) || (click && target == Some(MapTarget::Close)) {
+                if self.from_wrist {
+                    action = Action::Resume;
+                } else {
+                    self.page(Page::Run);
+                    action = Action::Navigate;
+                }
+            } else if (press && a) || (click && target == Some(MapTarget::Clear)) {
+                if self.sheet.waypoint.take().is_some() {
+                    action = Action::Waypoint;
+                }
+            } else if let Some(MapTarget::Place(point)) = target.filter(|_| click) {
+                self.sheet.waypoint = Some(point);
+                action = Action::Waypoint;
+            }
         } else {
             let (xy, click) = self.board.point(input, r);
             let previous = self.sheet.hit();
@@ -185,9 +270,10 @@ impl Pause {
                         options.begin();
                     }
                     (Page::Run, 2) => self.page(Page::Guide),
-                    (Page::Run, 3) if !started => action = Action::Restart,
-                    (Page::Run, 3) => self.page(Page::Restart),
-                    (Page::Run, 4) => self.page(Page::End),
+                    (Page::Run, 3) => self.page(Page::Map),
+                    (Page::Run, 4) if !started => action = Action::Restart,
+                    (Page::Run, 4) => self.page(Page::Restart),
+                    (Page::Run, 5) => self.page(Page::End),
                     (Page::Restart, 1) => action = Action::Restart,
                     (Page::End, 1) => action = Action::End,
                     _ => self.page(Page::Run),
@@ -195,6 +281,9 @@ impl Pause {
             }
         }
         if matches!(action, Action::End | Action::Restart | Action::Resume) {
+            if action != Action::Resume {
+                self.sheet.waypoint = None;
+            }
             self.open = false;
             self.board = Board::default();
             self.sheet.pointer = None;

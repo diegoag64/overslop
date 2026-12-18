@@ -63,6 +63,26 @@ The roster grows to 24. Every fifth round brings a boss. Every 30th round
 transfers you into the Hollow Court and back after the fight. The transfer
 skips the moving camera sequence to keep the headset under your control.
 
+## Basin map and waypoints
+
+Raise your left controller in front of you, roll your palm upward and hold
+it there for about 0.35 seconds with both triggers released. Start with a
+neutral wrist and turn it back before opening the map again. This shortcut
+is disabled in Build and while swinging. You can also choose **Basin Map**
+from Pause.
+
+The map stays in place while you look around. Solo play freezes while it is
+open. North is up. The chart shows the original terrain, bridges, launch pads,
+lifts, falls, Hollow Court, your heading, bosses and the last ten hostiles.
+Point at the map with the right controller to preview a neighborhood and its
+distance. Tap the right trigger to set or replace a waypoint. Press **A** or
+select **Clear Waypoint** to remove it.
+
+Press **X** (right B on Touch) or point at **Close Map** and tap the trigger.
+Closing returns to the screen you opened it from. A gold diamond on the
+radar shows the bearing, and a marker in the world shows the remaining
+horizontal distance in metres. Placing a marker does not unlock sealed areas.
+
 ## Pause a run
 
 Press **D-pad down** or **View**. The panel stays where you opened it while
@@ -74,6 +94,7 @@ pause panel, X or the pause button resumes play.
 - **Options** opens graphics, equipment, spectator, audio, haptics and bindings.
   Press A to save or X to discard edits. Both return to the pause panel.
 - **Controls** shows the current bindings and traversal tips.
+- **Basin Map** opens the route planner and run journal.
 - **Restart Run** starts round one at Basin spawn with a fresh loadout and
   100 credits. In free roam this button reads **Start Run**.
 - **End Run** returns to free roam. Press A in the basin to start again.
@@ -104,7 +125,8 @@ Pause with D-pad down or View and select **Options**. Use the left stick to high
 In OBS, use Window Capture and select **OVERSLOP VR - Spectator**. Capture game
 audio separately. The window supplies a live picture and leaves recording to
 your capture software. Keep it visible at the size you want to capture. The
-window fits the picture to its client area and adds black bars as needed.
+GPU filters the picture to fit the window. The window adds black bars as needed.
+For a pixel-for-pixel recording, use a 2560 × 1440 picture area.
 
 The camera renders a separate 2560 × 1440 view at up to 60 fps with your
 graphics settings. It follows the center of your head with light smoothing
@@ -252,6 +274,8 @@ restart. Inspect the wave, flight and attack image pairs in the same folder.
 The far fixture checks a drone and its marker 56 metres ahead. Contact
 and debris capture an Arc Comet kill and chain hit seven ticks apart.
 Radar, clear and down cover the wrist display, intermission and retry prompt.
+The map sequence rolls the wrist, points at a destination, pins it and
+checks the marker after resuming.
 The shop sequence buys Fire Bomb for 85 credits while the enemies stay paused.
 The cast and round pairs show all three powers, rounds 5, 20, 21 and 30,
 and a Goliath attack warning. A test clears the roster programmatically
@@ -278,8 +302,8 @@ when focus returns until you release and press it again.
 
 Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
 the first wave at spawn, beside the pool, during repeated Arc Comet
-chains, on a swing toward the cliff, in a 24-enemy round and with Build
-open. Each view warms up for 30 pairs and measures 120 pairs. Timings include CPU frame
+chains, on a swing toward the cliff, in a 24-enemy round, in Build and
+with the map open at a pinned destination. Each view warms up for 30 pairs and measures 120 pairs. Timings include CPU frame
 preparation and a GPU drain per pair. They exclude image readback, validation,
 OpenXR, the compositor, encoding and streaming.
 
@@ -294,7 +318,7 @@ and transfer, but excludes SteamVR, OBS and streaming.
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
-The spectator gallery shows six 16:9 captures from the desktop camera.
+The spectator gallery shows eight 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the

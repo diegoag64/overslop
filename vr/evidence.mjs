@@ -50,8 +50,10 @@ const metrics = lines.filter(s => /^(district -?\d|[\w-]+ (feedback:|mean RGB di
 // left extra PNGs in target/debug.
 const images = lines.map(s => basename(s)).filter(s => /^[a-z0-9-]+-[01]\.png$/.test(s));
 const spectator = lines.map(s => basename(s)).filter(s => /^spectator-[a-z-]+\.png$/.test(s));
-if (spectator.length !== 6)
-  throw Error("Incomplete spectator gallery; fix: inspect all six desktop camera poses");
+const resize = lines.find(s => s.startsWith("Spectator half-size mean linear error "));
+if (!resize) throw Error("Missing preview check; fix: inspect the half-size spectator frame");
+if (spectator.length !== 8)
+  throw Error("Incomplete spectator gallery; fix: inspect all eight desktop camera poses");
 for (const name of spectator) copyFileSync(join(target, "debug", name), join(out, name));
 const poses = [...new Set(images.map(name => name.slice(0,-6)))];
 if (!poses.length || images.length !== poses.length * 2)
@@ -65,7 +67,7 @@ for (const pose of poses) {
 }
 capture("build", false);
 const timings = capture("bench", false).filter(s => /^[\w-]+ offscreen stereo, .*median [\d.]+ ms, p95 [\d.]+ ms$/.test(s));
-if (timings.length < 4) throw Error("Incomplete benchmark; fix: check bun vr/run.mjs bench high");
+if (timings.length < 7 || !timings.some(s => s.startsWith("map "))) throw Error("Incomplete benchmark; fix: check bun vr/run.mjs bench high");
 const desktopBun = process.env.EXACT_GAME_BUN || process.execPath;
 console.log("Running desktop inspection");
 run([desktopBun, "engine/game/dev/game.mjs", "--dir", root, "inspect"]);
@@ -78,7 +80,7 @@ const desktop = JSON.parse(readFileSync(join(root,"target/inspect/report.json"),
 if (desktop.length !== 2) throw Error("Incomplete desktop inspection; fix: check ./game inspect");
 checkSource();
 const report = {
-  commit, captured: new Date().toISOString(), preset:"high", poses, spectator, result, tests, metrics, timings, desktop,
+  commit, captured: new Date().toISOString(), preset:"high", poses, spectator, resize, result, tests, metrics, timings, desktop,
   build: "Windows PCVR build and OpenXR loader staging passed",
   scope: "Synthetic poses, Windows Vulkan, 64 mm eye separation. Validation enabled during inspection. Timings exclude readback, validation, OpenXR, encoding and streaming. No live headset measurements.",
 };
@@ -111,10 +113,12 @@ add("PCVR verification", [
 
 add("PCVR spectator", [
   "The dedicated 2560 × 1440 desktop camera uses the same scene and tracked equipment as the headset.",
+  "The resize check compares the center of a 1280 × 720 frame with the average of each corresponding 2 × 2 block in the full-size firing view. " + resize + " (limit 0.003).",
   ...spectator.map(name => `![${name.slice(10,-4)}](./${name})`)
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["Basin map", "map-open map-aim map-pin map-route", "Raise the left wrist, aim at a destination, set a waypoint and follow the gold marker in the basin."],
   ["Pause menu", "pause pause-aim pause-guide pause-restart cancel resume", "Pause the run, point at Controls, check the bindings, cancel a restart and an options edit, then resume."],
   ["Build", "shop-mods shop-arsenal shop-aim shop-powers shop-hover shop-sale", "The right controller selects a tab and buys Fire Bomb while the run stays paused."],
   ["Powers", "cast-gravity cast-fire cast-storm", "Gravity Bomb, Fire Bomb and Storm Grenade after impact."],

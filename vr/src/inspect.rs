@@ -9,7 +9,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     gpu.register_manifest(BUNDLE)?;
     let mut pair = synthetic();
     let original = basin.menu.quality;
-    let mut desktop = spectator::Renderer::new(std::env::var_os("EXACT_VK_VALIDATE").is_some())?;
+    let mut desktop = spectator::Renderer::new(
+        std::env::var_os("EXACT_VK_VALIDATE").is_some(),
+        spectator::SIZE,
+    )?;
     let mut previous: Option<[Vec<u8>; 2]> = None;
     let mut spawn = None;
     for (step, label) in [
@@ -74,6 +77,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "round-21",
         "round-30",
         "round-warning",
+        "map-open",
+        "map-aim",
+        "map-pin",
+        "map-route",
     ]
     .into_iter()
     .enumerate()
@@ -225,9 +232,9 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 "pause-aim" | "pause-guide" | "pause-restart" | "graphics"
             ) {
                 let y = match label {
-                    "graphics" => 390.,
-                    "pause-restart" => 562.,
-                    _ => 476.,
+                    "graphics" => 369.,
+                    "pause-restart" => 582.,
+                    _ => 440.,
                 };
                 aim_board(&mut pair.input.hands[1], 236., y);
                 if label != "pause-aim" {
@@ -456,14 +463,56 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
         }
+        if label.starts_with("map-") {
+            use host::input::XrButton as Button;
+            let base = pair.time.as_nanos();
+            if label == "map-open" {
+                basin.player = Default::default();
+                basin.player.combat.start(&basin.player.body);
+                pair.input.hands = Default::default();
+                wrist_pose(&mut pair, false);
+                basin.frames(&pair, true)?;
+                wrist_pose(&mut pair, true);
+                for n in 1..=7 {
+                    pair.time = xr::Time::from_nanos(base + n * 50_000_000);
+                    basin.frames(&pair, true)?;
+                }
+            }
+            pair.time = xr::Time::from_nanos(base + 400_000_000);
+            wrist_pose(&mut pair, true);
+            if label == "map-route" {
+                pair.input.hands[1].buttons = Button::Secondary.bit();
+                basin.frames(&pair, true)?;
+                pair.input.hands[1].buttons = 0;
+                pair.input.hands[1].aim = Default::default();
+                wrist_pose(&mut pair, false);
+            } else if label != "map-open" {
+                aim_board(&mut pair.input.hands[1], 496., 492.);
+                if label == "map-pin" {
+                    pair.input.hands[1].buttons = Button::Trigger.bit();
+                }
+            }
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
         if matches!(
             label,
-            "fire" | "pause" | "graphics" | "hook-swing" | "shop-arsenal" | "round-warning"
+            "fire"
+                | "pause"
+                | "graphics"
+                | "hook-swing"
+                | "shop-arsenal"
+                | "round-warning"
+                | "map-pin"
+                | "map-route"
         ) {
             let shot = spectator::Snapshot::capture(basin, &pair);
-            let mut pixels = desktop.render(shot)?.to_vec();
+            let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
+            if label == "fire" {
+                let shot = spectator::Snapshot::capture(basin, &pair);
+                let half = spectator::SIZE.map(|n| n / 2);
+                check_preview(&pixels, desktop.render(shot, half)?)?;
+            }
             // The desktop attachment is BGRA, PNG expects RGBA.
             for pixel in pixels.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
@@ -474,6 +523,23 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             png.set_color(png::ColorType::Rgba);
             png.write_header()?.write_image_data(&pixels)?;
             println!("{}", path.display());
+        }
+        if label.starts_with("map-") {
+            let chart = basin
+                .pause
+                .board
+                .pause
+                .is_some_and(|s| s.page == rogue_shooter_exact::vr::PausePage::Map);
+            let marked = basin
+                .pause
+                .waypoint()
+                .is_some_and(|[x, y]| (x - 92.48).abs() < 0.1 && (y - 266.74).abs() < 0.1);
+            if (label != "map-route" && (!chart || basin.player.combat.paint() != paused))
+                || (label == "map-route" && basin.pause.open)
+                || marked != matches!(label, "map-pin" | "map-route")
+            {
+                return Err(format!("unexpected chart state at {label}; fix: check wrist tracking and chart projection").into());
+            }
         }
         if label.starts_with("shop-") {
             let run = &basin.player.combat;
@@ -580,7 +646,29 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
+        if label == "map-route" {
+            // At the scripted destination the gold diamond is just above
+            // the right-hand shopfront. Count the core, excluding the label.
+            for (eye, pixels) in images.iter().enumerate() {
+                let gold = (380..406)
+                    .flat_map(|y| (642..673).map(move |x| 4 * (960 * y + x)))
+                    .filter(|&i| {
+                        pixels[i] > 225
+                            && (151..=221).contains(&pixels[i + 1])
+                            && pixels[i + 2] < 85
+                    })
+                    .count();
+                println!("map-route: {gold} marker pixels in eye {eye}");
+                if gold < 65 {
+                    return Err(format!(
+                        "missing waypoint in eye {eye}; fix: check the gold marker projection"
+                    )
+                    .into());
+                }
+            }
+        }
         if extra.is_none()
+            && !label.starts_with("map-")
             && !label.starts_with("pause")
             && label != "resume"
             && !label.starts_with("hook-")
@@ -749,6 +837,48 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     Ok(())
 }
 
+// At half size each pixel should average the corresponding four source
+// texels in linear light. Check the center where fine detail was aliasing.
+fn check_preview(full: &[u8], half: &[u8]) -> Result<()> {
+    let [w, h] = spectator::SIZE.map(|v| v as usize / 2);
+    if half.len() != w * h * 4 {
+        return Err("unexpected preview dimensions; fix: match the readback to the window".into());
+    }
+    let linear: [f32; 256] = std::array::from_fn(|v| {
+        let c = v as f32 / 255.;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let mut error = 0.;
+    let mut count = 0;
+    for y in h / 4..3 * h / 4 {
+        for x in w / 4..3 * w / 4 {
+            for c in 0..3 {
+                let i = (y * 2 * w * 2 + x * 2) * 4 + c;
+                let expected = [0, 4, w * 8, w * 8 + 4]
+                    .map(|d| linear[full[i + d] as usize])
+                    .iter()
+                    .sum::<f32>()
+                    / 4.;
+                error += (expected - linear[half[(y * w + x) * 4 + c] as usize]).abs();
+                count += 1;
+            }
+        }
+    }
+    let mean = error / count as f32;
+    println!("Spectator half-size mean linear error {mean:.6}");
+    if mean > 0.003 {
+        return Err(
+            "spectator resize lost detail; fix: use filtered GPU presentation before readback"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn check_pool(a: &[u8], b: &[u8]) -> Result<()> {
     let mut flashes = 0;
     for y in 600..840 {
@@ -895,7 +1025,7 @@ fn restart_and_end_require_a_fresh_confirmation_and_keep_preferences() {
     let trigger = Button::Trigger.bit();
     let menu = Button::Menu.bit();
     basin.player.combat.start(&basin.player.body);
-    for (y, page) in [(562., PausePage::Restart), (648., PausePage::End)] {
+    for (y, page) in [(582., PausePage::Restart), (653., PausePage::End)] {
         frame(&mut basin, 0, 0, 640., 450., true);
         basin.player.body.x = 42.;
         basin.player.combat.wave = 13;
@@ -971,6 +1101,107 @@ fn pause_from_build_preserves_the_tab_and_consumes_the_resume_trigger() {
     assert_eq!(basin.player.combat.power, 0);
 }
 
+fn wrist_pose(pair: &mut StereoFrame, flipped: bool) {
+    let left = &mut pair.input.hands[0];
+    left.active = true;
+    left.tracked = true;
+    left.grip.position.x = -0.23;
+    left.grip.position.y = -0.20;
+    left.grip.position.z = -0.44;
+    left.aim.rotation = exact_game_core::math::Quat::from_axis_angle(
+        exact_game_core::math::Vec3::Z,
+        if flipped { 1.45 } else { 0. },
+    );
+    pair.input.hands[1].active = true;
+    pair.input.hands[1].tracked = true;
+}
+
+#[test]
+fn wrist_map_requires_deliberate_roll_and_fresh_trigger() {
+    use host::input::XrButton as Button;
+    let mut b = Basin::new().unwrap();
+    let mut p = synthetic();
+    let step = |b: &mut Basin, p: &mut StereoFrame| {
+        p.time = xr::Time::from_nanos(p.time.as_nanos() + 50_000_000);
+        b.frames(p, false).unwrap();
+    };
+    wrist_pose(&mut p, false);
+    step(&mut b, &mut p);
+    wrist_pose(&mut p, true);
+    for _ in 0..5 {
+        step(&mut b, &mut p);
+    }
+    assert!(!b.pause.open);
+    for _ in 0..5 {
+        step(&mut b, &mut p);
+    }
+    assert!(b.pause.open, "a sustained palm-up pose should open the map");
+    let frozen = (b.player.tick, b.scene_time);
+    aim_board(&mut p.input.hands[1], 430., 420.);
+    step(&mut b, &mut p);
+    p.input.hands[1].buttons = Button::Trigger.bit();
+    step(&mut b, &mut p);
+    let target = b.pause.waypoint().unwrap();
+    assert!((target[0] + 10.97).abs() < 0.1 && (target[1] - 379.59).abs() < 0.1);
+    // Moving a held ray or regaining focus must not move the pin.
+    aim_board(&mut p.input.hands[1], 550., 670.);
+    for focused in [true, false, true, true] {
+        p.focused = focused;
+        step(&mut b, &mut p);
+        assert_eq!(b.pause.waypoint(), Some(target));
+    }
+    assert_eq!(frozen, (b.player.tick, b.scene_time));
+    p.input.hands[1].buttons |= Button::Secondary.bit();
+    step(&mut b, &mut p);
+    assert!(!b.pause.open);
+    let ammo = b.player.combat.arsenal.ammo();
+    p.input.hands[1].buttons = Button::Trigger.bit();
+    for _ in 0..12 {
+        step(&mut b, &mut p);
+    }
+    assert!(!b.pause.open);
+    assert_eq!(ammo, b.player.combat.arsenal.ammo());
+    assert_eq!(b.last_view.unwrap().0.waypoint, Some(target));
+    // The pause-menu entry works without a gesture and goes back to Pause.
+    wrist_pose(&mut p, false);
+    p.input.hands[1].buttons = 0;
+    p.input.hands[0].buttons = Button::Menu.bit();
+    step(&mut b, &mut p);
+    p.input.hands[0].buttons = 0;
+    aim_board(&mut p.input.hands[1], 290., 511.);
+    step(&mut b, &mut p);
+    p.input.hands[1].buttons = Button::Trigger.bit();
+    step(&mut b, &mut p);
+    assert_eq!(
+        b.pause.board.pause.unwrap().page,
+        rogue_shooter_exact::vr::PausePage::Map
+    );
+    p.input.hands[1].buttons = 0;
+    step(&mut b, &mut p);
+    p.input.hands[1].buttons = Button::Primary.bit();
+    step(&mut b, &mut p);
+    assert_eq!(b.pause.waypoint(), None);
+    p.input.hands[1].buttons = 0;
+    step(&mut b, &mut p);
+    p.input.hands[1].buttons = Button::Secondary.bit();
+    step(&mut b, &mut p);
+    assert_eq!(
+        b.pause.board.pause.unwrap().page,
+        rogue_shooter_exact::vr::PausePage::Run
+    );
+}
+
+#[test]
+fn map_targets_cover_the_survey_without_picking_the_journal() {
+    use rogue_shooter_exact::vr::MapTarget::{self, *};
+    assert_eq!(MapTarget::at([118., 113.5]), Some(Place([-500., 860.])));
+    assert_eq!(MapTarget::at([756., 751.5]), Some(Place([500., -140.])));
+    assert_eq!(MapTarget::at([437., 432.5]), Some(Place([0., 360.])));
+    assert_eq!(MapTarget::at([970., 400.]), None);
+    assert_eq!(MapTarget::at([1069., 70.]), Some(Close));
+    assert_eq!(MapTarget::at([960., 835.]), Some(Clear));
+}
+
 fn aim_board(right: &mut host::input::XrController, x: f32, y: f32) {
     // Point from one natural grip position. A tilted ray must hit
     // the same card in both eyes, including the outer tabs.
@@ -1038,7 +1269,7 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
     let scenes: &[&str] = if compare {
         &["off", "on"]
     } else {
-        &["spawn", "pool", "combat", "swing", "horde", "build"]
+        &["spawn", "pool", "combat", "swing", "horde", "build", "map"]
     };
     let (warmup, count) = if compare { (120, 270) } else { (30, 120) };
     let mut output = spectator::Output::default();
@@ -1118,6 +1349,22 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             if label == "swing" && frame == 30 {
                 pair.input.hands[0].buttons = host::input::XrButton::Trigger.bit();
             }
+            if label == "map" {
+                use host::input::XrButton as Button;
+                wrist_pose(&mut pair, false);
+                pair.input.hands[0].buttons = if frame == 1 { Button::Menu.bit() } else { 0 };
+                let right = &mut pair.input.hands[1];
+                if frame < 5 {
+                    aim_board(right, 290., 511.);
+                } else {
+                    aim_board(right, 496., 492.);
+                }
+                right.buttons = if matches!(frame, 4 | 7) {
+                    Button::Trigger.bit()
+                } else {
+                    0
+                };
+            }
             let start = std::time::Instant::now();
             if frame == warmup {
                 begin = start;
@@ -1156,6 +1403,16 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
                         .saturating_duration_since(std::time::Instant::now()),
                 );
             }
+        }
+        if label == "map"
+            && (!basin
+                .pause
+                .board
+                .pause
+                .is_some_and(|p| p.page == rogue_shooter_exact::vr::PausePage::Map)
+                || basin.pause.waypoint().is_none())
+        {
+            return Err("missing navigation workload; fix: open the map and pin a destination before measuring".into());
         }
         if label == "build" && !basin.player.combat.choosing {
             return Err("Build is closed; fix: open Build before measuring the sheet".into());

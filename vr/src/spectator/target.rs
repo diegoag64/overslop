@@ -1,16 +1,16 @@
 //! Use the same borrowed color attachment interface as the XR runtime.
 //! Exact's general staging belt is optimized for CPU writes. Reading back
 //! 14 MiB every frame needs a persistent, host-cached allocation instead.
-use super::{Result, SIZE};
+use super::Result;
 use ash::{vk, Device, Entry};
 use exact_gpu_device::{Frame, Size, SubmissionId};
 use exact_gpu_vulkan::VulkanDevice;
 
 const FORMAT: vk::Format = vk::Format::B8G8R8A8_SRGB;
-const BYTES: usize = SIZE[0] as usize * SIZE[1] as usize * 4;
 
 // Private to Renderer. The owning Exact device must outlive all these resources.
 pub(super) struct Target {
+    pub(super) size: [u32; 2],
     device: Device,
     queue: vk::Queue,
     image: vk::Image,
@@ -26,7 +26,7 @@ pub(super) struct Target {
 
 impl Target {
     // SAFETY: caller keeps gpu live on this thread until after dropping Target.
-    pub(super) unsafe fn new(gpu: &VulkanDevice) -> Result<Self> {
+    pub(super) unsafe fn new(gpu: &VulkanDevice, size: [u32; 2]) -> Result<Self> {
         let binding = gpu.binding()?;
         let loader = Entry::load()?;
         let instance = ash::Instance::load(loader.static_fn(), binding.instance);
@@ -35,6 +35,7 @@ impl Target {
         let queue = device.get_device_queue(family, binding.queue_index);
         let memory = instance.get_physical_device_memory_properties(binding.physical_device);
         let mut t = Self {
+            size,
             device,
             queue,
             image: vk::Image::null(),
@@ -64,7 +65,8 @@ impl Target {
                 None,
             )?)
         };
-        let [width, height] = SIZE;
+        let [width, height] = size;
+        let bytes = u64::from(width) * u64::from(height) * 4;
         let extent = vk::Extent3D {
             width,
             height,
@@ -89,7 +91,7 @@ impl Target {
         d.bind_image_memory(t.image, t.local, 0)?;
         t.buffer = d.create_buffer(
             &vk::BufferCreateInfo::default()
-                .size(BYTES as u64)
+                .size(bytes)
                 .usage(vk::BufferUsageFlags::TRANSFER_DST),
             None,
         )?;
@@ -99,7 +101,7 @@ impl Target {
         )?;
         d.bind_buffer_memory(t.buffer, t.host, 0)?;
         t.mapped = d
-            .map_memory(t.host, 0, BYTES as u64, vk::MemoryMapFlags::empty())?
+            .map_memory(t.host, 0, bytes, vk::MemoryMapFlags::empty())?
             .cast();
         t.pool = d.create_command_pool(
             &vk::CommandPoolCreateInfo::default().queue_family_index(family),
@@ -174,7 +176,7 @@ impl Target {
         id: SubmissionId,
         frame: &Frame,
     ) -> Result<&[u8]> {
-        let [width, height] = SIZE;
+        let [width, height] = self.size;
         if gpu.binding()?.device != self.device.handle() {
             return Err("spectator device changed; fix: recreate the capture target".into());
         }
@@ -190,7 +192,8 @@ impl Target {
             self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
             self.device.reset_fences(&[self.fence])?;
             gpu.drain_images()?;
-            Ok(std::slice::from_raw_parts(self.mapped, BYTES))
+            let bytes = width as usize * height as usize * 4;
+            Ok(std::slice::from_raw_parts(self.mapped, bytes))
         }
     }
 }

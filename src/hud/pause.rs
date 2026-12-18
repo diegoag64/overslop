@@ -1,5 +1,6 @@
 //! Tracking-space version of the solo pause sheet. Picking and painting
 //! share the same slanted button edges and 1280 × 900 coordinates as Build.
+pub use super::map::MapTarget;
 use super::*;
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -7,6 +8,7 @@ pub enum PausePage {
     #[default]
     Run,
     Guide,
+    Map,
     Restart,
     End,
 }
@@ -19,23 +21,31 @@ pub struct PauseSheet {
     pub keys: [&'static str; 7],
     pub frame: bool,
     pub started: bool,
+    pub runner: [f32; 3],
+    pub waypoint: Option<[f32; 2]>,
 }
 
 impl PauseSheet {
     pub fn labels(&self) -> &'static [&'static str] {
         match self.page {
-            PausePage::Run if self.started => {
-                &["RESUME", "OPTIONS", "CONTROLS", "RESTART RUN", "END RUN"]
-            }
-            PausePage::Run => &["RESUME", "OPTIONS", "CONTROLS", "START RUN"],
+            PausePage::Run if self.started => &[
+                "RESUME",
+                "OPTIONS",
+                "CONTROLS",
+                "BASIN MAP",
+                "RESTART RUN",
+                "END RUN",
+            ],
+            PausePage::Run => &["RESUME", "OPTIONS", "CONTROLS", "BASIN MAP", "START RUN"],
             PausePage::Guide => &["BACK"],
+            PausePage::Map => &[],
             PausePage::Restart => &["CANCEL", "RESTART RUN"],
             PausePage::End => &["CANCEL", "END RUN"],
         }
     }
     fn button(&self, row: usize) -> [f32; 4] {
         match self.page {
-            PausePage::Run => [179., 270. + row as f32 * 86., 396., 68.],
+            PausePage::Run => [179., 270. + row as f32 * 71., 396., 57.],
             PausePage::Guide => [474., 700., 332., 56.],
             _ => [242. + row as f32 * 414., 534., 382., 74.],
         }
@@ -59,6 +69,10 @@ impl PauseSheet {
             w: 1280.,
             h: 900.,
         };
+        if self.page == PausePage::Map {
+            hud.vr_chart(s, self);
+            return items.into_iter().map(Item::vr_sprite).collect();
+        }
         hud.shape([102., 35., 1076., 822.], INK, 0.96, 0, 0.);
         hud.shape([102., 35., 1076., 9.], GOLD, 1., 0, 0.);
         hud.shape([160., 772., 960., 3.], STEEL, 1., 0, 0.);
@@ -140,6 +154,7 @@ impl PauseSheet {
                     "LINK 3 DIFFERENT MOVES FOR OVERSLOP. KOS TRIGGER SHOCKWAVES.",
                 );
             }
+            PausePage::Map => unreachable!(),
             PausePage::Guide => {
                 hud.title(
                     66.,

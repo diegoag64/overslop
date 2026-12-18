@@ -5,7 +5,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var_os("SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
     )?;
     // Share the game's distance-field lettering, illustrated cards and inks.
-    // The terrain chart is a separate renderer and is never part of Build.
+    // The chart uses the same survey and terrain paint as the desktop.
     let hud = include_str!("../../../src/effects.wgsl");
     let range = |start: &str, end: &str| -> Result<&str, String> {
         let from = hud.find(start).ok_or_else(|| {
@@ -29,11 +29,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     source.push_str(range("struct Overlay", "@vertex fn sprite")?);
     source.push_str(range("fn inkCoverage", "@fragment fn hud")?);
-    source.push_str(range("fn glyphDistance", "if k==128u")?);
+    let court = include_str!("../../../src/court.wgsl");
+    let bounds = court
+        .split_once("fn inCourt(")
+        .and_then(|(_, s)| s.split_once("fn courtFloor("))
+        .ok_or("missing court bounds; fix: check shared court shader")?
+        .0;
+    source.push_str("fn inCourt(");
+    source.push_str(bounds);
+    source.push_str(include_str!("../../../src/chart.wgsl"));
     source.push_str(
         &hud[hud
-            .find("if k>=10u")
-            .ok_or("missing shop paint; fix: check shared printLabel")?..],
+            .find("fn glyphDistance")
+            .ok_or("missing HUD paint; fix: check shared printLabel")?..],
     );
     // The stereo vertex path supplies the same plate coordinates and parameters.
     let abilities = include_str!("../../../src/abilities.wgsl");

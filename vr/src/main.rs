@@ -58,6 +58,12 @@ impl Basin {
     fn frames(&mut self, pair: &StereoFrame, readback: bool) -> Result<[Frame; 2]> {
         let was_open = self.pause.open;
         let old_levels = self.menu.levels;
+        self.pause.wrist(
+            pair,
+            !self.player.combat.choosing
+                && self.player.body.tether.is_none()
+                && (!self.player.combat.started || self.player.combat.health > 0),
+        );
         let action = self.pause.update(
             &pair.input,
             pair.focused,
@@ -85,10 +91,19 @@ impl Basin {
         };
         let p = pair.input.head;
         let head = [p.right(), p.up(), p.forward(), p.position].map(|v| [v.x, v.y, v.z, 0.]);
-        let view = if was_open || self.pause.open {
+        let mut view = if was_open || self.pause.open {
             let mut view = self.player.paused(&pair.input, pair.focus_epoch, now);
             if self.pause.open && !self.menu.open {
-                view.board = Some(self.pause.board);
+                let mut board = self.pause.board;
+                if let Some(sheet) = &mut board.pause {
+                    let aim = pair.input.head.forward();
+                    sheet.runner = [
+                        self.player.body.x,
+                        self.player.body.y,
+                        view.origin[3] + aim.x.atan2(-aim.z),
+                    ];
+                }
+                view.board = Some(board);
             } else if action == pause::Action::Resume && self.player.combat.choosing {
                 view.board = Some(self.player.resume_build(&pair.input));
             }
@@ -110,6 +125,7 @@ impl Basin {
             self.player
                 .update(&pair.input, pair.focused, pair.focus_epoch, now)
         };
+        view.waypoint = self.pause.waypoint();
         if self.menu.open
             && pair.focused
             && pair.input.head_tracked

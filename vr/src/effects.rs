@@ -418,8 +418,30 @@ pub fn instances(
         out.text(ZERO, low, NAMES[id], 316., 0.);
         out.text(ZERO, low, &label, 316., 1.);
     }
+    let waypoint = view
+        .waypoint
+        .filter(|_| !menu && (!combat.started || combat.health > 0));
+    if let Some([x, y]) = waypoint {
+        let distance = (x - head[0]).hypot(y - head[1]);
+        if distance > 2. {
+            let z = rogue_shooter_exact::world::floor(x, y);
+            let target = [x, y, z + 2.3 + distance * 0.036];
+            out.push(323., target, 0., ZERO, ZERO);
+            out.push(325., target, 0., ZERO, ZERO);
+            out.text(
+                target,
+                0.,
+                &format!("{} M", distance.round() as u32),
+                324.,
+                1.,
+            );
+        }
+    }
     let casting = view.hook.as_ref().is_some_and(|hook| hook.extension > 0.);
-    if let Some(hand) = view.left.filter(|_| !menu && combat.active() && !casting) {
+    if let Some(hand) = view
+        .left
+        .filter(|_| !menu && (combat.active() || waypoint.is_some()) && !casting)
+    {
         let [a, b, d, _] = hand[3];
         let mut wrist = basin(a, b, d);
         wrist[2] += 0.17;
@@ -427,8 +449,18 @@ pub fn instances(
             .hypot(wrist[1] - head[1])
             .hypot(wrist[2] - head[2]);
         if d > 0.29 {
-            out.push(305., wrist, 0., ZERO, ZERO);
-            let status = format!("R{}  {} CR", combat.wave, combat.credits);
+            out.push(
+                305.,
+                wrist,
+                0.,
+                waypoint.map_or(ZERO, |[x, y]| [x, y, 1.]),
+                ZERO,
+            );
+            let status = if combat.started {
+                format!("R{}  {} CR", combat.wave, combat.credits)
+            } else {
+                "FREE ROAM".into()
+            };
             out.push(313., wrist, 0., ZERO, ZERO);
             out.text(wrist, 0., &status, 314., 0.);
             let power = match combat.power {
@@ -437,7 +469,9 @@ pub fn instances(
                 3 => "STORM",
                 _ => "A BUILD",
             };
-            let info = if combat.power == 0 {
+            let info = if !combat.started {
+                "A START".into()
+            } else if combat.power == 0 {
                 format!("{} KO  {power}", combat.kills)
             } else if combat.deploy > 0 {
                 format!("{power}  {}S", combat.deploy.div_ceil(60))

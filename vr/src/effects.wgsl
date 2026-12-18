@@ -138,6 +138,18 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
         let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
         let panel=view.gun[3].xyz+axes*vec3f(offset.x-.098,-.051,offset.y+.044);
         return Paint(view.clip*vec4f(panel,1.),attr,panel,vec2f(kind,at.w),data,uv,at.xyz);
+    }else if kind>=323. && kind<=325. {
+        // Billboard in the same world position for both eyes. The distance
+        // and bearing stay readable even for markers across the basin.
+        let scale=max(1.,d);
+        offset=q*.027*scale;
+        if kind==325. {
+            offset=(vec2f(0.,.053)+q*vec2f(.067,.021))*scale;
+        }else if kind==324. {
+            offset=(vec2f(0.,.053)+(q*vec2f(24.,27.)+vec2f(size.y,0.))*.00063)*scale;
+            let cell=vec2f(size.x%16.,floor(size.x/16.));
+            uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
+        }
     }else if kind>=309. {
         // Keep the restart prompt binocular and at a stable reading distance.
         pos=head+forward*1.75+up*.28;
@@ -157,11 +169,12 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
     // The grip query already checks both hand and body sightlines. Waterfall
     // paint can cover the underlying cliff. Bias only the UI depth, keeping
     // the two projected centres and the rope itself in world space.
+    if kind>=323. && kind<=325. {clip.z=max(clip.z,clip.w*.025);}
     if kind==317. && at.w<1.5 {clip.z=max(clip.z,clip.w*.025);}
     return Paint(clip,attr,pos,vec2f(kind,at.w),data,uv,at.xyz);
 }
 
-fn radar(q:vec2f)->vec4f{
+fn radar(q:vec2f,destination:vec3f)->vec4f{
     let r=length(q);
     if r>1. {discard;}
     let ink=vec3f(.045,.068,.131);
@@ -184,6 +197,13 @@ fn radar(q:vec2f)->vec4f{
             let d=length(q-p);
             if d<.104{rgb=ink;}
             if d<.073{rgb=select(vec3f(1.,.174,.166),vec3f(1.,.974,.682),view.bots[i].state.z>.5);}
+        }
+        if destination.z>.5 {
+            let delta=destination.xy-head.xy;
+            let pin=vec2f(dot(delta,vec2f(dir.y,-dir.x)),dot(delta,dir))/max(36.,length(delta)*1.22);
+            let v=abs(q-pin);
+            if v.x+v.y<.18 {rgb=ink;}
+            if v.x+v.y<.135 {rgb=gold;}
         }
         if abs(q.x)<(.153-q.y)*.48 && q.y> -.114+abs(q.x)*.48 {rgb=gold;}
     }else if r<.967{rgb=vec3f(.26,.97,1.);}
@@ -245,11 +265,16 @@ fn radar(q:vec2f)->vec4f{
         c=vec4f(shade,(1.-u)*.33*smoothstep(0.,3.,t));
     }else if kind==303. {
         c=vec4f(strikePaint(q,round(p.color.y),round(p.color.z),t),1.);
-    }else if kind==304. || kind==310. || kind==314. || kind==316. {
+    }else if kind==304. || kind==310. || kind==314. || kind==316. || kind==324. {
         let mask=textureSampleLevel(letters,linear_sampler,q,0.).r;
         let width=clamp(fwidth(mask)*.55,.027,.14);
         let fill=smoothstep(.48-width,.48+width,mask);
         c=vec4f(mix(ink,select(gold,vec3f(1.),p.color.z>.5),fill),smoothstep(.29-width,.29+width,mask));
+    }else if kind==323. {
+        let edge=abs(q.x)+abs(q.y);
+        if edge>1. {discard;}
+        c=vec4f(select(ink,gold,edge<.82 && edge>.48),1.);
+        if edge<.23 {c=vec4f(1.,1.,1.,1.);}
     }else if kind==317.{
         let r=length(q);
         let m=min(abs(q.x),abs(q.y));
@@ -275,8 +300,8 @@ fn radar(q:vec2f)->vec4f{
         }
         c=vec4f(plateColor,.965);
     }else if kind==305.{
-        c=radar(q);
-    }else if kind==313.{
+        c=radar(q,p.color);
+    }else if kind==313. || kind==325.{
         let edge=abs(q.x-.09*q.y);
         if edge>.91 {discard;}
         c=vec4f(select(ink,gold,edge>.79),1.);

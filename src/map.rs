@@ -10,6 +10,116 @@ const ACCENT: [u32; 4] = [0x88F2BE, 0x8BCDF7, 0xFFAA75, 0xCEA9FC];
 const WATER: u32 = 0x2AC2E5;
 const BRIDGE: u32 = 0xFFDB8B;
 
+#[cfg(feature = "vr")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MapTarget {
+    Close,
+    Clear,
+    Place([f32; 2]),
+}
+
+#[cfg(feature = "vr")]
+impl MapTarget {
+    pub fn at([x, y]: [f32; 2]) -> Option<Self> {
+        let c = Chart::layout(1280., 900.);
+        let u = (x - c.left) / c.side;
+        let v = (y - c.top) / c.side;
+        if (0.0..=1.).contains(&u) && (0.0..=1.).contains(&v) {
+            Some(Self::Place([u * 1000. - 500., 860. - v * 1000.]))
+        } else if (981.0..=1157.).contains(&x) && (50.0..=94.).contains(&y) {
+            Some(Self::Close)
+        } else if (795.0..=1162.).contains(&x) && (808.0..=866.).contains(&y) {
+            Some(Self::Clear)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(feature = "vr")]
+impl Hud<'_> {
+    pub(super) fn vr_chart(&mut self, s: &State, sheet: &pause::PauseSheet) {
+        // In free roam the simulation's runner may still be at spawn.
+        // Apply tracking to a presentation copy only.
+        let mut snapshot = s.clone();
+        let [x, y, yaw] = sheet.runner;
+        snapshot.body.x = x;
+        snapshot.body.y = y;
+        snapshot.yaw = yaw;
+        self.draw_map(&snapshot, true);
+        let chart = Chart::layout(self.w, self.h);
+        let hit = sheet.pointer.and_then(MapTarget::at);
+        if let Some(point) = sheet.waypoint {
+            let [u, v] = chart.pin(point);
+            self.mark(u, v, 36., INK, 2);
+            self.mark(u, v, 31., GOLD, 6);
+            self.mark(u, v, 12., GOLD, 1);
+        }
+        let focus = match hit {
+            Some(MapTarget::Place(p)) => Some(p),
+            _ => sheet.waypoint,
+        };
+        let back = if sheet.frame { "X" } else { "B" };
+        self.shape([118., 808., 652., 58.], NAVY, 1., 0, 0.);
+        if let Some([a, b]) = focus {
+            let zone = world::wards::NEIGHBORHOODS[world::wards::neighborhood(a, b)].name;
+            let name = if (a.abs() < 62.) && (b - 752.).abs() < 62. {
+                "HOLLOW COURT"
+            } else {
+                zone
+            };
+            let distance = (a - x).hypot(b - y).round() as u32;
+            self.fit(
+                444.,
+                815.,
+                21.,
+                620.,
+                GOLD,
+                &format!("{name}   /   {distance} M"),
+            );
+            self.fit(
+                444.,
+                842.,
+                17.,
+                616.,
+                WHITE,
+                &format!("R TRIGGER   SET WAYPOINT       {back}   CLOSE"),
+            );
+        } else {
+            self.fit(
+                444.,
+                826.,
+                21.,
+                620.,
+                WHITE,
+                &format!("R TRIGGER   SET WAYPOINT       {back}   CLOSE"),
+            );
+        }
+        if sheet.waypoint.is_some() {
+            self.slab(
+                795.,
+                808.,
+                367.,
+                58.,
+                if hit == Some(MapTarget::Clear) {
+                    WHITE
+                } else {
+                    GOLD
+                },
+            );
+            self.fit(978., 826., 22., 330., INK, "A   CLEAR WAYPOINT");
+        }
+        if hit == Some(MapTarget::Close) {
+            self.tag(1069., 52.5, CYAN, "CLOSE MAP");
+        }
+        if let Some([u, v]) = sheet.pointer {
+            self.mark(u, v, 22., INK, 4);
+            self.mark(u, v, 18., CYAN, 4);
+            self.mark(u, v, 6., WHITE, 1);
+        }
+    }
+}
+
 // The 5, 20 and 30 round schedules repeat every 60 rounds. Ask the
 // director which boss actually owns each slot, including shared rounds.
 fn next_boss(after: u32, kind: u8) -> Option<u32> {
@@ -69,19 +179,34 @@ impl Chart {
     }
 }
 
-impl Hud<'_> {
-    pub(super) fn map(&mut self, s: &State) {
+impl Chart {
+    fn layout(w: f32, h: f32) -> Self {
         // Leave the last 100 units clear for touch buttons in landscape.
-        let stacked = self.w < 980.;
+        let stacked = w < 980.;
         let side = if stacked {
-            (self.h - 345.).min(self.w - 70.)
+            (h - 345.).min(w - 70.)
         } else {
-            (self.w - 425.).min(638.)
+            (w - 425.).min(638.)
         };
         let span = if stacked { side } else { side + 406. };
-        let left = (self.w - span) * 0.5;
-        let top = (self.h - side - if stacked { 155. } else { 35. }) * 0.5;
-        let chart = Chart { left, top, side };
+        Self {
+            left: (w - span) * 0.5,
+            top: (h - side - if stacked { 155. } else { 35. }) * 0.5,
+            side,
+        }
+    }
+}
+
+impl Hud<'_> {
+    pub(super) fn map(&mut self, s: &State) {
+        self.draw_map(s, false);
+    }
+
+    fn draw_map(&mut self, s: &State, controller: bool) {
+        let stacked = self.w < 980.;
+        let chart = Chart::layout(self.w, self.h);
+        let Chart { left, top, side } = chart;
+        let span = if stacked { side } else { side + 406. };
         self.shape([0., 0., self.w, self.h], INK, 0.83, 0, 0.);
         self.label(
             left,
@@ -94,7 +219,9 @@ impl Hud<'_> {
             left + span - 93.,
             top - 61.,
             GOLD,
-            if TOUCH {
+            if controller {
+                "CLOSE MAP"
+            } else if TOUCH {
                 "TAP TO CLOSE"
             } else {
                 "M   CLOSE MAP"
@@ -129,9 +256,9 @@ impl Hud<'_> {
         self.pins(chart, s);
         self.key(chart);
         if stacked {
-            self.journal(left, top + side + 58., side, 174., s, true);
+            self.journal(left, top + side + 58., side, 174., s, true, controller);
         } else {
-            self.journal(left + side + 25., top, 381., side, s, false);
+            self.journal(left + side + 25., top, 381., side, s, false, controller);
         }
     }
 
@@ -276,7 +403,16 @@ impl Hud<'_> {
         }
     }
 
-    fn journal(&mut self, x: f32, y: f32, w: f32, h: f32, s: &State, compact: bool) {
+    fn journal(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        s: &State,
+        compact: bool,
+        controller: bool,
+    ) {
         let sector = s.district();
         let boss = s.horde.bots.iter().any(|b| b.kind >= 12 && b.hp > 0);
         let objective = mission_title(s, boss);
@@ -361,7 +497,9 @@ impl Hud<'_> {
                 16.,
                 col - 35.,
                 CYAN,
-                if TOUCH {
+                if controller {
+                    "HOLD L TRIGGER TO SWING."
+                } else if TOUCH {
                     "HOLD GRAPPLE TO SWING."
                 } else {
                     [
@@ -379,7 +517,9 @@ impl Hud<'_> {
                 17.,
                 col - 36.,
                 COOL,
-                if TOUCH {
+                if controller {
+                    "BUILD MODS AND DEFENSE"
+                } else if TOUCH {
                     "TAP BUILD TO INSTALL MODS"
                 } else {
                     "B   BUILD MODS AND DEFENSE"
@@ -431,7 +571,9 @@ impl Hud<'_> {
                 16.,
                 w - 34.,
                 COOL,
-                if TOUCH {
+                if controller {
+                    "SPEND CREDITS IN BUILD."
+                } else if TOUCH {
                     "TAP BUILD TO BUY GEAR."
                 } else {
                     "B   BUY GEAR BETWEEN FIGHTS."

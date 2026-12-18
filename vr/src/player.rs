@@ -42,6 +42,7 @@ pub struct View {
     pub left: Option<[[f32; 4]; 4]>,
     pub hook: Option<Hook>,
     pub board: Option<super::shop::Board>,
+    pub waypoint: Option<[f32; 2]>,
 }
 
 // Use the rendered launcher's cable guide in both presentation modes.
@@ -444,6 +445,7 @@ impl Player {
             origin,
             hook: None,
             board: None,
+            waypoint: None,
             gun,
             left: None,
             weapon: tracked.then_some(arsenal.id()),

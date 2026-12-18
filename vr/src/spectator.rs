@@ -82,7 +82,7 @@ pub(super) struct Renderer {
     camera: Stabilizer,
 }
 impl Renderer {
-    pub fn new(validate: bool) -> Result<Self> {
+    pub fn new(validate: bool, output: [u32; 2]) -> Result<Self> {
         let mut gpu = if validate {
             VulkanDevice::with_validation(Default::default())?
         } else {
@@ -92,13 +92,20 @@ impl Renderer {
         Ok(Self {
             scene: draw::Scene::new(),
             // SAFETY: the device stays on this worker and outlives target.
-            target: unsafe { target::Target::new(&gpu)? },
+            target: unsafe { target::Target::new(&gpu, output)? },
             gpu,
             id: 0,
             camera: Stabilizer::default(),
         })
     }
-    pub fn render(&mut self, mut shot: Snapshot) -> Result<&[u8]> {
+    pub fn render(&mut self, mut shot: Snapshot, output: [u32; 2]) -> Result<&[u8]> {
+        // Keep the scene at 1440p. Exact's linear presentation sampler fits
+        // it to the client pixels in the existing GPU pass, before readback.
+        if self.target.size != output {
+            // SAFETY: the device stays on this worker and outlives every
+            // target. Each successful render drains its borrowed image.
+            self.target = unsafe { target::Target::new(&self.gpu, output)? };
+        }
         let p = shot.input.head;
         let mut pose = self.camera.sample(
             Pose {
@@ -198,7 +205,10 @@ struct Feed {
 
 fn run(feed: &Feed) -> Result<()> {
     let mut window = window::Window::new()?;
-    let mut renderer = Renderer::new(std::env::var_os("EXACT_VK_VALIDATE").is_some())?;
+    let mut renderer = Renderer::new(
+        std::env::var_os("EXACT_VK_VALIDATE").is_some(),
+        window.output_size(),
+    )?;
     let mut next = Instant::now();
     while !feed.stop.load(Ordering::Relaxed) && window.pump() {
         let minimized = window.minimized();
@@ -220,7 +230,8 @@ fn run(feed: &Feed) -> Result<()> {
         // Keep a steady 60 Hz clock through normal timer jitter. After a
         // stall, resume with the newest frame instead of trying to catch up.
         next = (next + PERIOD).max(now + PERIOD - Duration::from_millis(1));
-        if window.show(renderer.render(shot)?)? {
+        let size = window.output_size();
+        if window.show(renderer.render(shot, size)?, size)? {
             feed.presented.fetch_add(1, Ordering::Relaxed);
         }
     }

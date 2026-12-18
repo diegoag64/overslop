@@ -1,7 +1,7 @@
 //! Static basin geometry shared with the independent Windows stereo client.
 use super::*;
 pub use crate::grapple::vr_grip;
-pub use crate::hud::pause::{PausePage, PauseSheet};
+pub use crate::hud::pause::{MapTarget, PausePage, PauseSheet};
 pub use crate::render::prints::atmosphere;
 pub use crate::render::{enemy_palette, gloves};
 pub use crate::sim::vr::{Arsenal, Trace};
