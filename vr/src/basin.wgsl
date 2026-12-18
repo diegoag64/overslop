@@ -1,5 +1,5 @@
 struct Bot { at:vec4f, state:vec4f, mark:vec4f, joints:array<vec4f,96> }
-struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,9>, options:vec4f, head:mat4x4f }
+struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,9>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105> }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var visibility:texture_2d<f32>;
 @group(0) @binding(2) var shade_map:texture_2d<f32>;
@@ -8,9 +8,13 @@ struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<
 @group(0) @binding(5) var leaves:texture_2d<f32>;
 @group(0) @binding(6) var prints:texture_2d<f32>;
 @group(0) @binding(7) var lamplight:texture_2d<f32>;
-@group(0) @binding(8) var panel:texture_2d<f32>;
-@group(0) @binding(9) var linear_sampler:sampler;
+@group(0) @binding(8) var letters:texture_2d<f32>;
+@group(0) @binding(9) var panel:texture_2d<f32>;
+@group(0) @binding(10) var linear_sampler:sampler;
 
+fn rotate(p:vec2f,a:f32)->vec2f{
+    return mat2x2f(cos(a),sin(a),-sin(a),cos(a))*p;
+}
 fn toWorld(v:vec3f)->vec3f{
     let c=cos(view.eye.w);let s=sin(view.eye.w);
     return vec3f(mat2x2f(c,-s,s,c)*vec2f(v.x,-v.z),v.y);
@@ -55,17 +59,30 @@ struct Paint {
         let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
         if size.w == -4. {
             // A segmented health strip beside the grip, clear of both sights.
-            let pos=view.gun[3].xyz+axes*vec3f(point.x*12.-.089,point.y*.0003-.048,point.z*1.65);
+            let pos=view.gun[3].xyz+axes*vec3f(point.x*14.-.098,point.y*.00013-.051,point.z*3.25);
             let clip=view.clip*vec4f(pos,1.);
-            return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(210.,view.combat.w),pos,vec2f(point.x*125.+.5),point);
+            return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(210.,view.combat.w),pos,point.xz*125.+.5,point);
         }
-        let pulse=size.w < -2.5;
-        let muzzle=select(vec3f(0.,.17,.007),vec3f(0.,.44,.004),view.gun[3].w>.5);
-        let offset=select(point*.01+select(vec3f(0.),edge*.0013,ink),point+muzzle,pulse)+vec3f(0.,.01,.095);
-        let pos=view.gun[3].xyz+axes*offset;
-        let normal=axes*unpack4x8snorm(face).xyz;
+        // The mesh recoils about the grip. Aim and hit tests stay in the
+        // sampled controller frame, with no camera movement.
+        let glove=size.w<= -7.;
+        let left=size.w== -8.;
+        let j=3u*select(min(paint>>24u,2u),paint>>24u,glove);
+        let a=view.rig[j];let b=view.rig[j+1u];let c=view.rig[j+2u];
+        let bone=transpose(mat3x3f(a.xyz,b.xyz,c.xyz));
+        let kick=select(view.gun[0].w*smoothstep(-.05,.29,1.-view.gun[0].w),0.,left);
+        let angle=kick*kick*select(.094,.054,view.gun[3].w>.5);
+        let lift=mat3x3f(vec3f(1.,0.,0.),vec3f(0.,cos(angle),sin(angle)),vec3f(0.,-sin(angle),cos(angle)));
+        let p=(bone*point+vec3f(a.w,b.w,c.w))*.01+select(vec3f(0.),bone*edge*select(.0013,.00075,glove),ink);
+        var pos=view.gun[3].xyz+axes*(lift*p+vec3f(0.,.01-.023*kick,.095));
+        var normal=axes*lift*bone*unpack4x8snorm(face).xyz;
+        if left {
+            let hand=mat3x3f(view.offhand[0].xyz,view.offhand[1].xyz,view.offhand[2].xyz);
+            pos=view.offhand[3].xyz+hand*p;
+            normal=hand*bone*unpack4x8snorm(face).xyz;
+        }
         let rgb=unpack4x8unorm(paint).xyz;
-        let model=select(select(200.,220.,pulse),-9.,ink);
+        let model=select(select(200.,199.,glove),-9.,ink);
         return Paint(view.clip*vec4f(pos,1.),rgb,view.eye.xyz+toWorld(pos),vec2f(model,0.),toWorld(normal),vec2f(0.),point*.01);
     }
     var base=at;
@@ -77,18 +94,7 @@ struct Paint {
     if ink && size.w<201. {
         vertex+=edge*clamp(length(at.xyz-eye())*.00185,.004,.095)/max(scale,vec3f(.01));
     }
-    if size.w>=220. {
-        let slot=u32(size.w-220.);
-        let source=view.bots[slot].at.xyz+vec3f(0.,0.,view.bots[slot].state.x*.6);
-        let aim=view.bots[slot].mark;
-        let delta=aim.xyz-source;
-        let forward=normalize(delta+vec3f(.0001,0.,0.));
-        let side=normalize(cross(forward,select(vec3f(0.,0.,1.),vec3f(1.,0.,0.),abs(forward.z)>.95)));
-        let t=max(0.,aim.w-.19*(1.-point.y/24.));
-        base=vec4f(source+delta*t,0.);
-        vertex=(side*point.x+cross(forward,side)*point.z)*11.;
-        rgb=vec3f(1.5,.67,.12);
-    } else if size.w>=201. {
+    if size.w>=201. {
         let slot=u32(size.w-201.);
         base=view.bots[slot].at;
         let state=view.bots[slot].state;
@@ -134,6 +140,84 @@ struct Paint {
     var local=point;
     var grade=params.xy;
     var border=edge;
+    if size.w==89.{
+        grade=vec2f(0.);
+        // The CPU supplies the actual tangent and roll of this bird.
+        // Short volleys on the climb, long glides on the descent.
+        let beat=tm*21.6+params.z;
+        let lift=smoothstep(-.22,.29,params.y);
+        let effort=smoothstep(.28,1.04,sin(tm*2.13+params.z)+.72*lift);
+        let side=sign(vertex.x);
+        if joint==1u || joint==2u {
+            if joint==2u {
+                // The outer feathers trail the wrist on the recovery
+                // stroke. Leave the common edge fixed at the fold.
+                let flex=smoothstep(.395,.52,abs(vertex.x));
+                let lag=-side*flex*(.19+effort*(.14+.42*cos(beat)));
+                let wrist=vec3f(.39*side,.063,.057);
+                let sweep=-side*flex*effort*(.107+.105*cos(beat));
+                let q=vertex-wrist;
+                vertex=vec3f(rotate(q.xz,lag),q.y).xzy;
+                vertex=vec3f(rotate(vertex.xy,sweep),vertex.z)+wrist;
+                faceNormal=vec3f(rotate(faceNormal.xz,lag),faceNormal.y).xzy;
+                faceNormal=vec3f(rotate(faceNormal.xy,sweep),faceNormal.z);
+            }
+            let swing=side*(.121+.037*sin(beat*.29)+effort*(.083+.753*sin(beat)));
+            let root=vec2f(.05*side,.023);
+            vertex=vec3f(rotate(vertex.xz-root,swing)+root,vertex.y).xzy;
+            faceNormal=vec3f(rotate(faceNormal.xz,swing),faceNormal.y).xzy;
+        }else if joint==3u {
+            let flare=side*(.175*abs(params.x)-.073*lift);
+            let droop=.198*params.y+.052*sin(beat*.41);
+            let tail=vec3f(0.,-.174,.006);
+            vertex=vec3f(rotate(vertex.xy-tail.xy,flare),vertex.z-tail.z);
+            vertex=vec3f(vertex.x,rotate(vertex.yz,droop))+tail;
+            faceNormal=vec3f(rotate(faceNormal.xy,flare),faceNormal.z);
+            faceNormal=vec3f(faceNormal.x,rotate(faceNormal.yz,droop));
+        }
+        vertex=vec3f(rotate(vertex.xz,params.x),vertex.y).xzy;
+        faceNormal=vec3f(rotate(faceNormal.xz,params.x),faceNormal.y).xzy;
+        vertex=vec3f(vertex.x,rotate(vertex.yz,params.y));
+        faceNormal=vec3f(faceNormal.x,rotate(faceNormal.yz,params.y));
+    }
+    if size.w==59.{
+        let gust=at.y*.138+at.x*.076+tm*1.3;
+        if joint==1u {
+            let area=u32(params.z);
+            let dye=array<vec3f,4>(vec3f(.969,.223,.133),vec3f(.054,.699,.755),vec3f(1.,.415,.087),vec3f(.671,.217,.721))[area];
+            let stripe=array<vec3f,4>(vec3f(1.,.944,.748),vec3f(1.,.756,.17),vec3f(.181,.337,.472),vec3f(1.,.828,.247))[area];
+            rgb=select(select(dye,dye*.624,rgb.r<.79),stripe,rgb.g>.85);
+            let flap=tm*4.3-vertex.x*3.18+sin(gust)*.57;
+            let flex=max(0.,vertex.x-.066);
+            vertex.y+=flex*.117*sin(flap);
+            vertex.z+=flex*.047*cos(flap+.92);
+            faceNormal=normalize(faceNormal+vec3f(.312*flex*cos(flap)*faceNormal.y,0.,0.));
+        }else if joint==2u {
+            let spin=tm*2.94-.734*cos(gust)+at.y;
+            vertex=vec3f(rotate(vertex.xy,spin),vertex.z);
+            faceNormal=vec3f(rotate(faceNormal.xy,spin),faceNormal.z);
+        }
+    }
+    if size.w==75. && joint==1u{
+        let pull=max(0.,point.x-1.36);
+        vertex.y+=pull*.164*sin(tm*3.9-point.x+at.y);
+        vertex.z+=pull*.093*sin(tm*5.1-point.x*1.7+at.y);
+    }
+    if size.w==22.{vertex.x+=.035*point.z*sin(tm*2.+at.y+point.z);}
+    if size.w==157.{
+        let roll=sin(tm*2.27+at.x*1.36+at.y*.7);
+        if joint!=1u {vertex.z+=min(max(.012,point.z)*.37,.005)*roll;}
+        vertex.x+=.021*roll;
+        vertex.y+=.016*sin(tm*1.82+at.y);
+    }
+    if size.w==158.{
+        let bend=max(point.z,0.);
+        let phase=at.y*.93+at.x*.37+tm*2.04;
+        let gust=sin(phase)+.27*sin(phase*2.31+bend);
+        vertex.x+=bend*bend*(.044*gust+.013*sin(phase+point.x*6.));
+        vertex.y+=bend*bend*.025*sin(phase*.79);
+    }
+    if size.w>=157. && size.w<=159.{border.x=f32(joint);}
     if size.w==19. {
         let side=abs(point.x)>abs(point.y);
         let across=select(-point.x*scale.x*sign(point.y),point.y*scale.y*sign(point.x),side);
@@ -151,6 +235,9 @@ struct Paint {
     let world=base.xyz+vec3f(xy,p.z+dot(grade,xy));
     let n=select(faceNormal,vec3f(0.,0.,1.),pool)/max(abs(scale),vec3f(.001));
     let normal=normalize(vec3f(turn*n.xy-grade*n.z,n.z));
+    if size.w>=157. && size.w<=159. && !ink{
+        return Paint(project(world-view.eye.xyz,1.),rgb,world,vec2f(size.w,params.z),normal,border.xy,point);
+    }
     let leaf=size.w>=90. && size.w<=93. && joint==5u;
     let uv=select(border.xy,vec2f(bitcast<f32>(paint),bitcast<f32>(hull)),size.w<0.);
     let model=select(select(size.w,190.,leaf),-9.,ink);
@@ -158,6 +245,22 @@ struct Paint {
     if (face>>24u)!=0u && size.w!=19. {local=edge;}
     let style=select(params.z,-100.,(face>>24u)!=0u && size.w!=19.);
     return Paint(project(world-view.eye.xyz,1.),rgb,world,vec2f(model,style),normal,uv,local);
+}
+
+// A radial print on the outside of the view leaves the sights clear.
+// Use head angles instead of per-eye screen coordinates.
+fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
+    if view.combat.y<=0. && view.combat.w>=0. {return vec4f(rgb,1.);}
+    let side=dot(ray,toWorld(view.head[0].xyz));
+    let up=dot(ray,toWorld(view.head[1].xyz));
+    let sector=atan2(up,side+.0001)*41.;
+    let cut=(1.-abs(fract(sector)*2.-1.))*hash(vec2f(floor(sector),73.));
+    let r=length(vec2f(side,up))+.115*cut;
+    let rim=smoothstep(.43,.84,r);
+    let down=select(0.,1.,view.combat.w<0.);
+    let base=mix(rgb,vec3f(.007,.01,.023),down*(.32+.39*rim));
+    let amount=max(view.combat.y*(.065+.49*rim),down*.33*rim);
+    return vec4f(mix(base,vec3f(.65,.008,.017),amount),1.);
 }
 
 @fragment fn fs(p:Paint)->@location(0) vec4f {
@@ -169,15 +272,26 @@ struct Paint {
     }
     if model== -5. {
         let sky=skyPaint(normalize(p.world));
-        return vec4f(sky*sky,1.);
+        return damageInk(sky*sky,normalize(p.world));
     }
     if p.surface.x==210. {
-        let hp=p.color.x;
-        let live=select(vec3f(.93,.16,.045),vec3f(.03,.9,.49),hp>.3);
-        var bar=select(vec3f(.028,.037,.061),live,p.uv.x<=hp);
-        bar=mix(bar,vec3f(1.),p.color.z);
-        if p.surface.y!=0. {bar=select(vec3f(1.,.025,.01),vec3f(.04,.84,1.),p.surface.y>0.);}
-        return vec4f(select(bar,vec3f(.01),fract(p.uv.x*10.)<.09),1.);
+        let q=vec2f(p.uv.x-.046*(p.uv.y-.5),p.uv.y);
+        let edge=max(abs(q.x-.5)*2.,abs(q.y-.5)*2.);
+        if edge>.969 {discard;}
+        let ink=vec3f(.009,.012,.026);
+        let hp=view.combat.x;
+        var live=select(vec3f(.93,.05,.019),vec3f(.022,.82,.49),hp>.3);
+        if p.surface.y!=0. {live=select(vec3f(1.,.025,.01),vec3f(.04,.84,1.),p.surface.y>0.);}
+        var bar=ink;
+        let cross=abs((q-vec2f(.12,.5))*vec2f(4.31,1.));
+        if min(cross.x,cross.y)<.091 && max(cross.x,cross.y)<.275 {bar=live;}
+        let u=(q.x-.21)/.74;
+        if u>=0. && u<1. && abs(q.y-.5)<.26 && fract(u*10.)>.125 {
+            bar=select(vec3f(.058,.061,.11),live,u<=hp || p.surface.y!=0.);
+            bar=mix(bar,vec3f(1.),.78*view.combat.z+select(0.,.18,q.y>.64));
+        }
+        if q.y>.85 && q.x<.905 {bar=vec3f(1.,.53,.04);}
+        return vec4f(bar,1.);
     }
 
     let ray=eye()-p.world;
@@ -207,15 +321,8 @@ struct Paint {
         let foliage=(model>=42. && model<=47.) || (model>=90. && model<=95.) || model==190.;
         if model== -1. {
             rgb=ground(p,d);
-            // Soft contacts below moving enemies, absent from the baked survey.
-            if d<50. && view.options.z>.5 {
-                for(var i=0u;i<9u;i++){
-                    let delta=p.world-view.bots[i].at.xyz;
-                    let r=dot(delta.xy,delta.xy);
-                    let ao=(1.-smoothstep(.04,1.42,r))*(1.-smoothstep(.3,2.,abs(delta.z)));
-                    rgb*=1.-select(0.,ao*.51,view.bots[i].state.x>0.);
-                }
-            }
+        }else if model>=157. && model<=159.{
+            rgb=waterlinePaint(p,rgb,n,l,d);
         }else if foliage {
             if model==190.{
                 let card=textureSampleGrad(leaves,linear_sampler,p.uv,dpdx(p.uv),dpdy(p.uv));
@@ -225,7 +332,7 @@ struct Paint {
             let tint=filtered(p.world.xy*.84+p.world.z*.34);
             rgb*=mix(vec3f(.71,.86,.91),vec3f(1.21,1.12,.86),tint);
         }else{
-            let rig=model>=200.;
+            let rig=model>=199.;
             let pos=select(p.world,p.local*3.,rig);
             let uv=select(rockPlane(pos,n),vec2f(pos.x+.476*pos.y,pos.z-.654*pos.y),rig);
             let grad=mat2x2f(dpdx(uv),dpdy(uv));
@@ -255,7 +362,7 @@ struct Paint {
             let exposure=.18+.82*smoothstep(.055,.964,lit);
             let fill=mix(vec3f(.817,.796,.947),vec3f(.34,.46,.652),select(key,.89,foliage));
             let shade=mix(fill,vec3f(1.),exposure);
-            let weight=select(1.,.36,model>=200.);
+            let weight=select(1.,.36,model>=199.);
             rgb=rgb*light*mix(vec3f(1.),shade,weight)+vec3f(.019,.021,.033)*(1.-key*exposure);
             if view.options.z>1.5 && d<100. && !foliage {
                 let projection=(p.world.xy+p.world.z*TOWARDS_SHADOW)*.013+vec2f(-.012,.004)*tm;
@@ -263,6 +370,21 @@ struct Paint {
                 rgb*=mix(vec3f(1.034,1.006,.979),vec3f(.74,.83,.972),cloud*(.31+.69*exposure));
                 rgb+=bounceLight(p.world,n,rgb)*(1.-smoothstep(70.,100.,d));
             }
+        }
+        if model>=201. && model<210. {
+            let botState=view.bots[u32(model-201.)].state;
+            let edge=1.-plate(abs(dot(n,gaze)),.237,.055);
+            rgb+=vec3f(.26,.213,.161)*edge*plate(l,.19,.03);
+            if p.color.r>.91 && p.color.g<.48 {
+                rgb=select(vec3f(1.,.387,.088),vec3f(1.,.876,.533),botState.z>.5);
+            }
+            rgb+=edge*botState.z*vec3f(.66,.09,.025);
+            rgb=mix(rgb,vec3f(1.),botState.y);
+        }
+        if model==200. {
+            let flash=view.gun[0].w;
+            let tip=select(.17,.44,view.gun[3].w>.5);
+            rgb+=elementTint(select(4.,1.,view.gun[3].w>.5))*flash*flash*.53*smoothstep(tip-.23,tip,p.local.y);
         }
         if p.surface.y== -100. && view.head[3].w>.5 {
             let edges=p.local/clamp(fwidth(p.local),vec3f(.0001),vec3f(.154));
@@ -275,6 +397,5 @@ struct Paint {
     rgb=mix(vec3f(lum),rgb,1.062)+mix(vec3f(-.012,-.009,.004),vec3f(.017,.012,.004),smoothstep(.15,.74,lum));
     let haze=1.-exp(-.0028*max(0.,d-6.));
     rgb=mix(rgb,vec3f(.9,.855,.84),haze);
-    let hurt=max(view.combat.y*.32,select(0.,.45,view.combat.w<0.));
-    return vec4f(mix(rgb*rgb,vec3f(.69,.025,.014),hurt),1.);
+    return damageInk(rgb*rgb,-gaze);
 }

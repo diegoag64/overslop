@@ -1,5 +1,6 @@
 mod combat;
 mod draw;
+mod effects;
 mod inspect;
 mod layout;
 mod player;
@@ -61,20 +62,29 @@ impl Basin {
             view.origin,
             &cameras,
             self.menu.quality.0[1],
+            tm,
         );
         let mut combat = self.player.combat.paint();
         // Preview the actual colours even if the player opened the menu
         // mid-hit or after a defeat. The simulation stays untouched.
         if self.menu.open {
-            combat[..16].fill(0);
+            combat.data[..16].fill(0);
         }
+        self.scene.fx = effects::instances(
+            &self.player.combat,
+            &combat,
+            &view,
+            &pair.input,
+            self.menu.open,
+            &self.scene.shadows,
+        );
         let frames = std::array::from_fn(|i| {
             draw::frame(
                 &self.scene,
                 self.key,
                 cameras[i],
                 &view,
-                (&self.player.combat, &combat),
+                (&self.player.combat, &combat.data),
                 &self.menu,
                 head,
                 tm,

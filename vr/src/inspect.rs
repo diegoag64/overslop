@@ -28,6 +28,13 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "preview",
         "cancel",
         "animated",
+        "range",
+        "contact",
+        "debris",
+        "radar",
+        "far",
+        "clear",
+        "down",
     ]
     .into_iter()
     .enumerate()
@@ -41,10 +48,32 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             let right = &mut pair.input.hands[1];
             right.active = true;
             right.tracked = step < 5 || matches!(label, "ready" | "wave" | "flight" | "attack");
+            if matches!(label, "range" | "contact" | "debris") {
+                right.tracked = true;
+                if label == "range" {
+                    basin.player.combat = Default::default();
+                    basin.player.combat.start(&basin.player.body);
+                    basin.player.combat.horde = Default::default();
+                    for (i, b) in basin.player.combat.horde.bots[..2].iter_mut().enumerate() {
+                        b.kind = 0;
+                        b.x = 0.3 + 2.4 * i as f32;
+                        b.y = 18.;
+                        b.z = basin.player.body.eye() - 0.24 + 0.099 - b.height() * 0.5;
+                        b.hp = 18;
+                        b.max_hp = 18;
+                    }
+                }
+                if label == "debris" {
+                    for _ in 0..6 {
+                        basin.player.combat.step(&basin.player.body);
+                    }
+                }
+            }
             right.grip.position.x = 0.30;
             right.grip.position.y = -0.24;
             right.grip.position.z = -0.43;
             right.buttons = match step {
+                _ if label == "contact" => host::input::XrButton::Trigger.bit(),
                 3 => host::input::XrButton::Trigger.bit(),
                 4 => host::input::XrButton::Secondary.bit(),
                 _ if label == "wave" => host::input::XrButton::Primary.bit(),
@@ -122,6 +151,9 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             let left = &mut pair.input.hands[0];
             left.active = true;
             left.tracked = true;
+            left.grip.position.x = -0.23;
+            left.grip.position.y = -0.48;
+            left.grip.position.z = -0.39;
             left.buttons = if label == "graphics" {
                 host::input::XrButton::Primary.bit()
             } else {
@@ -136,6 +168,31 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 pair.input.hands[1].buttons = host::input::XrButton::Secondary.bit();
             }
         }
+        if label == "radar" || label == "far" {
+            let left = &mut pair.input.hands[0];
+            left.active = true;
+            left.tracked = label == "radar";
+            left.grip.position.x = -0.23;
+            left.grip.position.y = -0.28;
+            left.grip.position.z = -0.49;
+            basin.player.combat = Default::default();
+            basin.player.combat.start(&basin.player.body);
+            if label == "far" {
+                basin.player.combat.horde = Default::default();
+                let b = &mut basin.player.combat.horde.bots[0];
+                b.hp = 20;
+                b.max_hp = 20;
+                b.kind = 0;
+                b.y = 56.;
+                b.z = 19.;
+            }
+        }
+        if label == "clear" {
+            basin.player.combat.horde = Default::default();
+        }
+        if label == "down" {
+            basin.player.combat.health = 0;
+        }
         if label == "animated" {
             basin.inspection_time = 1.5;
         }
@@ -149,6 +206,9 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             {
                 return Err("invalid graphics preview; fix: pause combat during edits and restore settings on B".into());
             }
+        }
+        if label == "contact" && basin.player.combat.horde.remaining() != 1 {
+            return Err("missed scripted drone; fix: align range fixture to barrel".into());
         }
         for (id, frame) in pair.submissions.into_iter().zip(&frames) {
             gpu.submit(id, frame);
@@ -179,7 +239,19 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if !label.starts_with("pool")
             && !matches!(
                 label,
-                "flight" | "attack" | "graphics" | "preview" | "cancel" | "animated"
+                "flight"
+                    | "attack"
+                    | "graphics"
+                    | "preview"
+                    | "cancel"
+                    | "animated"
+                    | "range"
+                    | "contact"
+                    | "debris"
+                    | "radar"
+                    | "far"
+                    | "clear"
+                    | "down"
             )
         {
             check(&images[0], &images[1], 2..=10)?;
@@ -192,6 +264,59 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     check(a, b, 6..=22)?;
                 } else if label == "offset" {
                     check_surfaces(a, b)?;
+                } else if label == "far" || label == "wave" {
+                    let (x, y, w, h) = if label == "wave" {
+                        (515, 423, 45, 48)
+                    } else {
+                        (452, 287, 56, 48)
+                    };
+                    if label == "far" {
+                        // The previous shot has the same sky without the far
+                        // drone. Count its chassis below the red marker.
+                        let mut body = 0;
+                        for row in 314..324 {
+                            for col in 467..493 {
+                                let i = (row * 960 + col) * 4;
+                                if a[i + 2].abs_diff(b[i + 2]) > 45 {
+                                    body += 1;
+                                }
+                            }
+                        }
+                        println!("far: {body} drone pixels");
+                        if body < 12 {
+                            return Err("distant drone body missing; fix: draw live meshes beyond the walking radius".into());
+                        }
+                    }
+                    let mut red = 0;
+                    for row in y..y + h {
+                        for col in x..x + w {
+                            let i = (row * 960 + col) * 4;
+                            if b[i] > 210 && b[i + 1] < 90 && b[i + 2] < 90 {
+                                red += 1;
+                            }
+                        }
+                    }
+                    println!("{label}: {red} marker pixels");
+                    if red < 8 {
+                        return Err("missing distant enemy; fix: preserve long-range silhouettes and markers in both eyes".into());
+                    }
+                } else if label == "contact" || label == "debris" {
+                    let mut sparks = 0;
+                    for y in 409..518 {
+                        for x in 398..610 {
+                            let i = (y * 960 + x) * 4;
+                            if b[i + 2] > 220
+                                && b[i + 1] > 164
+                                && b[i + 2] > b[i].saturating_add(16)
+                            {
+                                sparks += 1;
+                            }
+                        }
+                    }
+                    println!("{label}: {sparks} electric pixels");
+                    if sparks < 40 {
+                        return Err("missing arc burst; fix: render the recorded impact after the target dies".into());
+                    }
                 } else if label == "animated" {
                     let mut changed = 0;
                     for row in 245..340 {
@@ -351,12 +476,23 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
     pair.input.hands[1].grip.position.y = -0.24;
     pair.input.hands[1].grip.position.z = -0.43;
     basin.player.combat.start(&basin.player.body);
-    for (index, label) in ["spawn", "pool"].into_iter().enumerate() {
+    for (index, label) in ["spawn", "pool", "combat"].into_iter().enumerate() {
         if index == 1 {
             let body = &mut basin.player.body;
             body.x = -14.;
             body.y = 14.;
             body.z = rogue_shooter_exact::world::water(body.x, body.y).unwrap();
+        }
+        if label == "combat" {
+            basin.player.body = Default::default();
+            basin.player.combat = Default::default();
+            basin.player.combat.start(&basin.player.body);
+            let left = &mut pair.input.hands[0];
+            left.active = true;
+            left.tracked = true;
+            left.grip.position.x = -0.23;
+            left.grip.position.y = -0.28;
+            left.grip.position.z = -0.49;
         }
         let mut samples = Vec::new();
         for frame in 0..150 {
@@ -366,6 +502,24 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
                 SubmissionId(i as u64 * 2 + 1),
                 SubmissionId(i as u64 * 2 + 2),
             ];
+            if label == "combat" {
+                // Repeat the point-blank chain, without resetting earlier debris.
+                pair.input.hands[1].buttons = if frame == 0 {
+                    host::input::XrButton::Secondary.bit()
+                } else if frame % 12 == 3 {
+                    for (j, b) in basin.player.combat.horde.bots[..3].iter_mut().enumerate() {
+                        b.kind = 0;
+                        b.x = 0.2 + j as f32 * 1.5;
+                        b.y = 8.;
+                        b.z = basin.player.body.eye() - 0.24 + 0.099 - b.height() * 0.5;
+                        b.hp = if j == 0 { 18 } else { 8 };
+                        b.max_hp = 18;
+                    }
+                    host::input::XrButton::Trigger.bit()
+                } else {
+                    0
+                };
+            }
             let start = std::time::Instant::now();
             let frames = basin.frames(&pair, false)?;
             for (id, frame) in pair.submissions.into_iter().zip(&frames) {
@@ -382,6 +536,18 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             if frame >= 30 {
                 samples.push(start.elapsed().as_secs_f64() * 1000.);
             }
+        }
+        if label == "combat"
+            && !basin
+                .scene
+                .fx
+                .chunks_exact(44)
+                .any(|v| v[28..32] == 301f32.to_le_bytes())
+        {
+            return Err(
+                "missing combat workload; fix: keep the firing benchmark aimed at the drones"
+                    .into(),
+            );
         }
         samples.sort_by(f64::total_cmp);
         println!("{label} offscreen stereo, 2048x2048 per eye, 30 warmup + 120 pairs, validation off: median {:.2} ms, p95 {:.2} ms",samples[59],samples[113]);

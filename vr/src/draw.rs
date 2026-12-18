@@ -3,8 +3,8 @@ use super::layout;
 use exact_gpu_device::*;
 use Command::*;
 
-// A depth-tested pulse along the bore. The shader places it at the active muzzle.
-fn tracer(tag: f32) -> rogue_shooter_exact::vr::Mesh {
+// Unit geometry for the health strip, sky and billboard batches.
+fn box_mesh(tag: f32) -> rogue_shooter_exact::vr::Mesh {
     let mut vertices = Vec::new();
     for y in [0f32, 24.] {
         for (x, z) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
@@ -29,7 +29,7 @@ fn tracer(tag: f32) -> rogue_shooter_exact::vr::Mesh {
 }
 
 fn backdrop(tag: f32) -> rogue_shooter_exact::vr::Mesh {
-    let mut cube = tracer(tag);
+    let mut cube = box_mesh(tag);
     for (i, v) in cube.vertices.chunks_exact_mut(24).enumerate() {
         let (x, z) = [(-1f32, -1f32), (1., -1.), (1., 1.), (-1., 1.)][i % 4];
         let y = if i < 4 { -1. } else { 1. };
@@ -44,8 +44,8 @@ fn backdrop(tag: f32) -> rogue_shooter_exact::vr::Mesh {
 }
 
 // Mesh order in Scene::new. Six bot archetypes precede the special draws.
-const BOLTS: usize = 6;
-const SKY: usize = BOLTS + 1;
+const EFFECTS: usize = 6;
+const SKY: usize = EFFECTS + 1;
 const PANEL: usize = SKY + 1;
 const TERRAIN: usize = PANEL + 1;
 const MAX_PLANTS: usize = 32768;
@@ -53,6 +53,8 @@ const MAX_PLANTS: usize = 32768;
 pub struct Scene {
     data: [Vec<u8>; 3],
     geometry_bytes: [u64; 2],
+    pub fx: Vec<u8>,
+    pub shadows: Vec<[f32; 11]>,
     maps: Vec<rogue_shooter_exact::vr::Map>,
     draws: Vec<(Span, Span)>,
     outlines: Vec<(usize, u32)>,
@@ -66,20 +68,15 @@ impl Scene {
             ..Self::default()
         };
         let [vertices, indices, instances] = &mut scene.data;
-        let mut bolts = tracer(220.);
-        bolts.instances = (0..super::combat::SLOTS)
-            .map(|i| {
-                let mut instance = bolts.instances[0];
-                instance[7] += i as f32;
-                instance
-            })
-            .collect();
+        let mut quad = backdrop(-6.);
+        quad.instances.clear();
         for mesh in rogue_shooter_exact::vr::enemies()
-            .chain([bolts, backdrop(-5.), backdrop(-6.)])
+            .chain([quad, backdrop(-5.), backdrop(-6.)])
             .chain(rogue_shooter_exact::vr::basin(eye))
-            .chain(rogue_shooter_exact::vr::vegetation())
+            .chain(rogue_shooter_exact::vr::dynamic_meshes())
             .chain(rogue_shooter_exact::vr::weapons())
-            .chain([tracer(-3.), tracer(-4.)])
+            .chain([box_mesh(-4.)])
+            .chain(rogue_shooter_exact::vr::gloves())
         {
             let base = (vertices.len() / 24) as u32;
             let start = (indices.len() / 4) as u32;
@@ -94,7 +91,7 @@ impl Scene {
             // distances instead, and water and effects keep their own edges.
             let ink = mesh.instances.first().is_some_and(|v| {
                 matches!(v[7] as i32,
-                    -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
+                    -8 | -7 | -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
                     56..=58 | 60..=87 | 98..=156 | 159..=162 | 201..=209)
             });
             if ink {
@@ -142,39 +139,45 @@ impl Scene {
         origin: [f32; 4],
         eyes: &[host::EyeCamera; 2],
         quality: u8,
+        time: f32,
     ) {
         self.meadow.clear();
+        self.shadows.clear();
         self.plants.clear();
-        if quality == 0 {
-            return;
-        }
         let [x, y, z, yaw] = origin;
         let (s, c) = yaw.sin_cos();
         let matrices = eyes.each_ref().map(|eye| eye.matrix());
-        let first = self.draws.len() - 4 - rogue_shooter_exact::vr::PLANTS.len();
-        rogue_shooter_exact::vr::plants(body, quality - 1, |group, v, radius| {
-            let dx = v[0] - x;
-            let dy = v[1] - y;
-            let p = [c * dx - s * dy, v[2] - z, -s * dx - c * dy];
-            if !matrices.iter().any(|m| {
-                let row = |i: usize| m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12];
-                let extent = row(3) + radius * 3.;
-                row(0).abs().max(row(1).abs()) <= extent
-            }) {
-                return;
-            }
-            let start = (self.meadow.len() / 44) as u32;
-            assert!(
-                (start as usize) < MAX_PLANTS,
-                "meadow overflow; fix: raise MAX_PLANTS for the expanded window"
-            );
-            if self.plants.last().map(|p| p.0) != Some(first + group) {
-                self.plants
-                    .push((first + group, Span { start, end: start }));
-            }
-            self.plants.last_mut().unwrap().1.end += 1;
-            self.meadow.extend(v.into_iter().flat_map(f32::to_le_bytes));
-        });
+        let first = self.draws.len() - 5 - rogue_shooter_exact::vr::DYNAMIC.len();
+        rogue_shooter_exact::vr::dynamic_instances(
+            body,
+            quality,
+            time,
+            |group, v, radius| {
+                let dx = v[0] - x;
+                let dy = v[1] - y;
+                let p = [c * dx - s * dy, v[2] - z, -s * dx - c * dy];
+                if !matrices.iter().any(|m| {
+                    let row =
+                        |i: usize| m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12];
+                    let extent = row(3) + radius * 3.;
+                    row(0).abs().max(row(1).abs()) <= extent
+                }) {
+                    return;
+                }
+                let start = (self.meadow.len() / 44) as u32;
+                assert!(
+                    (start as usize) < MAX_PLANTS,
+                    "meadow overflow; fix: raise MAX_PLANTS for the expanded window"
+                );
+                if self.plants.last().map(|p| p.0) != Some(first + group) {
+                    self.plants
+                        .push((first + group, Span { start, end: start }));
+                }
+                self.plants.last_mut().unwrap().1.end += 1;
+                self.meadow.extend(v.into_iter().flat_map(f32::to_le_bytes));
+            },
+            |t| self.shadows.push(t),
+        );
     }
 }
 fn h<T>(index: u32) -> Handle<T> {
@@ -212,8 +215,22 @@ fn setup(
             usage: BufferUsage::COPY_DST | BufferUsage::VERTEX,
         },
     ));
+    commands.push(CreateBuffer(
+        h(5),
+        BufferDesc {
+            size: (super::effects::CAPACITY * 44) as u64,
+            usage: BufferUsage::COPY_DST | BufferUsage::VERTEX,
+        },
+    ));
+    let font = (
+        [768, 336],
+        vec![include_bytes!("../../assets/letters.bin")[96..]
+            .iter()
+            .flat_map(|&v| [v, 0, 0, 255])
+            .collect()],
+    );
     let panel = ([1024, 768], vec![vec![0; 1024 * 768 * 4]]);
-    for (i, ([w, hgt], mips)) in maps.iter().chain([&panel]).enumerate() {
+    for (i, ([w, hgt], mips)) in maps.iter().chain([&font, &panel]).enumerate() {
         let id = i as u32 + 8;
         let (mut width, mut height) = (*w, *hgt);
         let desc = TextureDesc {
@@ -272,12 +289,12 @@ fn setup(
         },
     ));
     layout.push(BindingLayout {
-        binding: 9,
+        binding: 10,
         visibility: Stages::Fragment,
         kind: BindingKind::Sampler,
     });
     bindings.push(Binding {
-        binding: 9,
+        binding: 10,
         resource: BindingResource::Sampler(h(0)),
     });
     commands.extend([
@@ -286,34 +303,46 @@ fn setup(
         CreatePipelineLayout(h(0), vec![h(0)]),
         CreateBakedShaderModule(h(0), key, Capabilities::default()),
     ]);
-    for id in 0..4 {
+    for id in 0..6 {
         let samples = if id % 2 == 1 {
             SampleCount::Four
         } else {
             SampleCount::One
         };
+        let entry = if id >= 4 { 4 } else { 0 };
         commands.push(CreateRenderPipeline(
             h(id),
             PipelineDesc {
                 layout: h(0),
                 shader: h(0),
                 vertex_entry: ByteRange {
-                    offset: 0,
+                    offset: entry,
                     length: 2,
                 },
                 fragment_entry: Some(ByteRange {
-                    offset: 2,
+                    offset: entry + 2,
                     length: 2,
                 }),
                 vertices: layout::vertices(),
                 targets: vec![ColorTarget {
                     format,
-                    blend: None,
+                    blend: (id >= 4).then(|| BlendState {
+                        color: BlendComponent {
+                            src: BlendFactor::SrcAlpha,
+                            dst: BlendFactor::OneMinusSrcAlpha,
+                            operation: BlendOp::Add,
+                        },
+                        alpha: BlendComponent {
+                            src: BlendFactor::One,
+                            dst: BlendFactor::OneMinusSrcAlpha,
+                            operation: BlendOp::Add,
+                        },
+                    }),
                     write_mask: 15,
                 }],
                 depth: Some(DepthState {
                     format: Format::Depth32Float,
-                    write: true,
+                    write: id < 4,
                     compare: Compare::Greater,
                     stencil: Default::default(),
                     bias_constant: 0,
@@ -322,7 +351,11 @@ fn setup(
                 topology: Topology::TriangleList,
                 strip_index: None,
                 samples,
-                cull: if id >= 2 { Cull::Front } else { Cull::None },
+                cull: if (2..4).contains(&id) {
+                    Cull::Front
+                } else {
+                    Cull::None
+                },
                 front: FrontFace::Ccw,
             },
         ));
@@ -344,7 +377,8 @@ pub fn frame(
 ) -> Frame {
     let [aa, _, shadows, reflections, ink, clouds] = menu.quality.0;
     let msaa = aa > 0;
-    let length = 224 + super::combat::BYTES as u32;
+    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48;
+    debug_assert!(length <= 16384);
     let color = eye * 3;
     let depth = color + 1;
     let [width, height] = camera.size();
@@ -357,7 +391,7 @@ pub fn frame(
     }
     let format = Format::Rgba8UnormSrgb;
     if first && eye == 0 {
-        bytes.extend(b"vsfs");
+        bytes.extend(b"vsfsevef");
         setup(
             &mut commands,
             key,
@@ -391,6 +425,17 @@ pub fn frame(
         }
     }
     if eye == 0 {
+        if !scene.fx.is_empty() {
+            commands.push(WriteBuffer {
+                buffer: h(5),
+                offset: 0,
+                bytes: ByteRange {
+                    offset: bytes.len() as u32,
+                    length: scene.fx.len() as u32,
+                },
+            });
+            bytes.extend_from_slice(&scene.fx);
+        }
         if !scene.meadow.is_empty() {
             commands.push(WriteBuffer {
                 buffer: h(4),
@@ -405,7 +450,7 @@ pub fn frame(
         if menu.dirty {
             let data = menu.panel();
             commands.push(WriteTexture(
-                h(15),
+                h(16),
                 Rect {
                     x: 0,
                     y: 0,
@@ -465,6 +510,23 @@ pub fn frame(
             .chain(head.into_iter().flatten())
             .flat_map(f32::to_le_bytes),
     );
+    bytes.extend(
+        view.left
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .flat_map(f32::to_le_bytes),
+    );
+    let kick = view.gun[0][3];
+    let frame = if kick > 0. {
+        1 + ((1. - kick) * 6.) as usize
+    } else {
+        0
+    };
+    bytes.extend_from_slice(rogue_shooter_exact::vr::vr_grip(
+        view.weapon.unwrap_or(0),
+        frame,
+    ));
     debug_assert_eq!(bytes.len() as u32 - offset, length);
     commands.push(WriteBuffer {
         buffer: h(1),
@@ -473,7 +535,7 @@ pub fn frame(
     });
     commands.push(BeginRenderPass(PassDesc {
         pass: eye,
-        reads: (8..=15).map(h).collect(),
+        reads: (8..=16).map(h).collect(),
         colors: vec![ColorAttachment {
             view: h(if msaa { color + 2 } else { color }),
             resolve: msaa.then(|| h(color)),
@@ -494,7 +556,7 @@ pub fn frame(
         SetVertexBuffer(0, h(0), 0, vertex_bytes),
         SetIndexBuffer(h(2), IndexFormat::Uint32, 0, index_bytes),
     ]);
-    let weapons = scene.draws.len() - 4;
+    let weapons = scene.draws.len() - 5;
     let draw = |cmd: &mut Vec<Command>, mesh: usize, buffer: u32, start: u32, count: u32| {
         let indices = &scene.draws[mesh].0;
         cmd.push(SetVertexBuffer(
@@ -513,12 +575,18 @@ pub fn frame(
         ));
     };
     let single = |cmd: &mut Vec<Command>, i: usize| draw(cmd, i, 3, scene.draws[i].1.start, 1);
-    if let Some(slot) = view.weapon {
-        single(&mut commands, weapons + slot);
-        if view.firing {
-            single(&mut commands, weapons + 2);
+    let held = |i| {
+        !menu.open
+            && match i {
+                0 | 1 => view.weapon == Some(i),
+                2 | 3 => view.weapon.is_some(),
+                _ => view.left.is_some(),
+            }
+    };
+    for i in 0..5 {
+        if held(i) {
+            single(&mut commands, weapons + i);
         }
-        single(&mut commands, weapons + 3);
     }
     for (slot, b) in combat.0.horde.bots.iter().enumerate() {
         if b.hp == 0 {
@@ -532,15 +600,6 @@ pub fn frame(
             scene.draws[mesh].1.start + slot as u32,
             1,
         );
-        if rogue_shooter_exact::vr::flight(b) >= 0. {
-            draw(
-                &mut commands,
-                BOLTS,
-                3,
-                scene.draws[BOLTS].1.start + slot as u32,
-                1,
-            );
-        }
     }
     for (i, (_, span)) in scene
         .draws
@@ -565,17 +624,21 @@ pub fn frame(
     if ink != 0 {
         commands.push(SetPipeline(h(2 + aa as u32)));
         for &(mesh, start) in &scene.outlines {
-            if mesh < BOLTS {
+            if mesh < EFFECTS {
                 for (slot, b) in combat.0.horde.bots.iter().enumerate() {
                     if b.hp > 0 && b.kind as usize == mesh {
                         draw(&mut commands, mesh, 3, start + slot as u32, 1);
                     }
                 }
-            } else if mesh < weapons || view.weapon == Some(mesh - weapons) {
+            } else if mesh < weapons || held(mesh - weapons) {
                 let span = &scene.draws[mesh].1;
                 draw(&mut commands, mesh, 3, start, span.end - span.start);
             }
         }
+    }
+    if !scene.fx.is_empty() {
+        commands.push(SetPipeline(h(4 + aa as u32)));
+        draw(&mut commands, EFFECTS, 5, 0, (scene.fx.len() / 44) as u32);
     }
     commands.push(EndRenderPass);
     if readback {

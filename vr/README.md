@@ -21,12 +21,21 @@ Walking uses the game's 60 Hz movement and collision code within 35 metres
 of spawn. The scenery loads once. The meadow follows the player using
 the same world tiles as the browser.
 
-Fight nine bots from the first wave. Sidewinder deals 36 base damage.
-Arc Comet deals 22 and chains to nearby enemies. Orange enemies are
-attacking. A white flash confirms a hit. The strip beside the grip tracks
-your 100 HP and turns solid cyan on victory or red on defeat. Press A
-again to restore health and start another wave at your current position.
-Shots are unlimited. Ammunition, audio and haptics are pending.
+Press A to fight the nine bots in wave one. Raise your left hand to see
+the radar and kill count. The top of the radar follows your gaze. Red
+chevrons mark distant targets. They turn gold during a windup. Wounded
+bots show a health bar. The enemy director uses the tracked head pose.
+
+Sidewinder deals 36 base damage. Arc Comet deals 22 and chains to nearby
+enemies. Watch for the lightning between targets. Damage numbers show
+the health actually lost on each hit. Smoke, sparks and knockout bursts
+stay at the impact as you turn, move or swap guns. The right glove and
+gun kick together without moving the camera or changing the shot.
+
+The segmented strip by your right hand tracks your 100 HP. Incoming damage
+flashes at the edge of your vision. Press A after victory or defeat to
+restore health and start another wave at your current position. Shots are
+unlimited. Ammunition, audio and haptics are pending.
 
 ## Graphics
 
@@ -46,8 +55,12 @@ cancel. X or a second stick click also saves. Preferences live in
 All six settings can be changed individually. The basin reflection traces
 each eye against the static landscape survey. Enemies and moving parts stay
 out of that reflection. The VR renderer uses the browser's paint masks,
-sun and lamp maps, terrain survey and vegetation. Some prop animations,
-projected decals and screen effects still differ from the browser.
+sun and lamp maps, terrain survey and vegetation. The two renderers share
+the particle shapes, strike paths, mist, ground contact shadows and bird
+routes. Both eyes use the same effect positions and animation phase.
+The wrist HUD and damage vignette are specific to VR. Some prop animations
+and surface shading still differ. Later waves, bosses, powers and other
+weapons are outside this preview.
 
 ## Run from the repository root
 
@@ -89,12 +102,16 @@ The same run checks both guns, a trigger press and tracking loss. Input
 tests compare 90 and 120 Hz walking, snap turns and focus recovery.
 The combat checks cover firing after a turn, incoming damage, defeat and
 restart. Inspect the wave, flight and attack image pairs in the same folder.
+The far fixture checks a drone and its marker 56 metres ahead. Contact
+and debris capture an Arc Comet kill and chain hit seven ticks apart.
+Radar, clear and down cover the wrist display and both replay prompts.
 The verification also checks fixed-world materials, a 1 mm motion over the
 pool, animated falls and a paused graphics edit followed by cancellation.
 Use `bun vr/run.mjs inspect ultra` to check a particular preset.
 
 Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
-the first wave at spawn and beside the pool. Each view warms up for 30 pairs
+the first wave at spawn, beside the pool and during repeated Arc Comet
+chains with both hands tracked. Each view warms up for 30 pairs
 and measures 120 pairs with animation enabled. Timings include CPU frame
 preparation and a GPU drain per pair. They exclude image readback, validation,
 OpenXR, the compositor, encoding and streaming.
@@ -105,6 +122,8 @@ OpenXR, the compositor, encoding and streaming.
 | Lean right | ![Left eye after leaning](proof/lean-0.png) | ![Right eye after leaning](proof/lean-1.png) |
 | Sidewinder firing | ![Left muzzle](proof/fire-0.png) | ![Right muzzle](proof/fire-1.png) |
 | Arc Comet | ![Left rifle](proof/comet-0.png) | ![Right rifle](proof/comet-1.png) |
+| Chain hit | ![Left impact](proof/contact-0.png) | ![Right impact](proof/contact-1.png) |
+| First wave | ![Left radar](proof/radar-0.png) | ![Right radar](proof/radar-1.png) |
 | Pool | ![Left reflection](proof/pool-0.png) | ![Right reflection](proof/pool-1.png) |
 | Graphics | ![Left settings](proof/graphics-0.png) | ![Right settings](proof/graphics-1.png) |
 

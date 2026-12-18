@@ -22,7 +22,7 @@ pub struct View {
     pub origin: [f32; 4],
     pub gun: [[f32; 4]; 4],
     pub weapon: Option<usize>,
-    pub firing: bool,
+    pub left: Option<[[f32; 4]; 4]>,
 }
 
 impl Player {
@@ -127,7 +127,15 @@ impl Player {
             self.remainder += elapsed * 60;
             while self.remainder >= 1_000_000_000 {
                 self.remainder -= 1_000_000_000;
-                self.combat.step(&self.body);
+                let (s, c) = self.yaw.sin_cos();
+                let [ox, oy, oz, _] = view.origin;
+                let head = [ox + c * p.x - s * p.z, oy - s * p.x - c * p.z, oz + p.y];
+                let look = [
+                    c * forward.x - s * forward.z,
+                    -s * forward.x - c * forward.z,
+                    forward.y,
+                ];
+                self.combat.step_in_view(&self.body, head, look);
                 if !walking || (self.combat.started && self.combat.health == 0) {
                     self.body.vx = 0.;
                     self.body.vy = 0.;
@@ -154,7 +162,19 @@ impl Player {
             self.body.vy = 0.;
             self.remainder = 0;
         }
-        self.view(anchor, right, tracked, now)
+        let mut view = self.view(anchor, right, tracked, now);
+        if active && left.active && left.tracked {
+            view.left = Some(
+                [
+                    left.aim.right(),
+                    left.aim.forward(),
+                    left.aim.up(),
+                    left.grip.position,
+                ]
+                .map(|v| [v.x, v.y, v.z, 0.]),
+            );
+        }
+        view
     }
     fn view(
         &self,
@@ -175,11 +195,17 @@ impl Player {
         let mut gun = [right.aim.right(), right.aim.forward(), right.aim.up(), grip]
             .map(|v| [v.x, v.y, v.z, 0.]);
         gun[3][3] = self.weapon as f32;
+        let kick = if tracked && self.flash_until != 0 {
+            (self.flash_until.saturating_sub(now) as f32 / 85_000_000.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        gun[0][3] = kick;
         View {
             origin,
             gun,
+            left: None,
             weapon: tracked.then_some(self.weapon),
-            firing: tracked && now < self.flash_until,
         }
     }
 }
@@ -239,11 +265,11 @@ mod tests {
         player.update(&input, true, 1, 0);
         input.hands[0].stick.y = 1.;
         input.hands[1].buttons = XrButton::Trigger.bit();
-        assert!(player.update(&input, true, 1, 20_000_000).firing);
+        assert!(player.update(&input, true, 1, 20_000_000).gun[0][3] > 0.);
         let y = player.body.y;
         assert!(player.update(&input, false, 2, 40_000_000).weapon.is_none());
         for i in 3..=10 {
-            assert!(!player.update(&input, true, 3, i * 20_000_000).firing);
+            assert!(player.update(&input, true, 3, i * 20_000_000).gun[0][3] == 0.);
             assert_eq!(player.body.y, y);
         }
         input = hands();
@@ -252,7 +278,7 @@ mod tests {
         assert!(player.update(&input, true, 3, 240_000_000).weapon.is_none());
         input.hands[1].tracked = true;
         input.hands[1].buttons = XrButton::Trigger.bit();
-        assert!(!player.update(&input, true, 3, 260_000_000).firing);
+        assert!(player.update(&input, true, 3, 260_000_000).gun[0][3] == 0.);
     }
 }
 

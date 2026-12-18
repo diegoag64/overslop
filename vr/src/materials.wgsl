@@ -1,6 +1,10 @@
 // Adapted from the desktop light, effects, ink, basin and water shaders.
 fn plate(v:f32,t:f32,w:f32)->f32{return smoothstep(t-w,t+w,v);}
-fn hash(p:vec2f)->f32{return fract(sin(dot(p,vec2f(12.9898,78.233)))*4375.13);}
+fn hash(p:vec2f)->f32{
+    var f=fract(vec3f(p.xyx)*vec3f(.1031,.103,.0973));
+    f+=dot(f,f.yzx+33.33);
+    return fract((f.x+f.y)*f.z);
+}
 fn inkWash(p:vec2f)->f32{
     return textureSampleLevel(glaze,linear_sampler,p/16.,0.).a;
 }
@@ -400,4 +404,48 @@ fn sandstone(base:vec3f,pos:vec3f,uv:vec2f,n:vec3f,grad:mat2x2f,d:f32)->vec3f{
     let grain=maskAt(glaze,uv,vec2f(.071,.181),grad).r;
     let cracks=(.145*lip-.45*cut)*(1.-abs(n.z))*(1.-smoothstep(72.,193.,d));
     return shell*(1.+cracks+(grain*.23+trace.r*1.39+stroke.b*.87+stroke.a*.17)*near);
+}
+
+fn waterlinePaint(o:Paint,base:vec3f,n:vec3f,l:f32,d:f32)->vec3f {
+    let p=o.local;
+    let id=-1.-round(o.uv.x);
+    let model=o.surface.x;
+    let close=1.-smoothstep(6.,22.,d);
+    let flecks=(textureSampleLevel(pigments,linear_sampler,(p.xy+p.z*.45)*1.31,0.)-.502)*close;
+    let towardsEye=normalize(eye()-o.world);
+    if model==159. {
+        let level=o.world.z-o.surface.y;
+        let grain=filtered(o.world.xy*17.+view.options.x*vec2f(.36,1.84));
+        let mark=level+.026*(grain-.49);
+        let wet=plate(mark,.05,.02);
+        let tip=dot(n,normalize(towardsEye+vec3f(-.57,-.43,.73)));
+        let glint=plate(tip,.96,.015)*close;
+        let vein=1.-plate(abs(p.y*.36-p.x-p.z*.91+.043+.067*flecks.a),.008,.005);
+        var rock=base*(.92+.22*wet+flecks.g+flecks.a*.41);
+        rock=mix(rock*vec3f(.47,.714,.872),rock,wet);
+        rock+=vec3f(.93,.909,.714)*(.32*glint+.208*vein*close);
+        return mix(rock,vec3f(.724,.964,.897),.83*(1.-plate(mark,.012,.008)));
+    }
+    if model==157. && id== -2. {
+        let glint=filtered(o.world.xy*vec2f(13.,21.)+view.options.x*1.84);
+        return vec3f(.063,.338,.339)+vec3f(.238,.363,.349)*plate(glint,.68,.091);
+    }
+    let dye=array<vec3f,4>(vec3f(1.,1.056,.901),vec3f(.868,1.,1.145),
+                             vec3f(1.223,.928,.773),vec3f(1.095,.779,1.373))[u32(o.surface.y)];
+    let fall=fract(o.surface.y);
+    let tip=select(p.z*1.03,p.z*7.,model==157.);
+    let lit=plate(abs(l)+.546*tip,.719,.054);
+    var color=o.color*mix(vec3f(.723,.78,.932),vec3f(1.113,1.134,1.),lit);
+    color*=dye*(.964+.151*fall+.46*flecks.a+.267*flecks.r);
+    if model==157. {
+        if id<= -3. && o.color.r>o.color.g {
+            let petal=select(vec3f(1.19,.775,.997),vec3f(1.146,1.019,.782),fall>.41);
+            color=mix(color*petal,o.color*1.27,.4*lit);
+            color+=vec3f(.181,.097,.042)*plate(tip,.845,.074);
+        }else{
+            let shine=abs(dot(n,normalize(towardsEye+vec3f(-.57,-.43,.73))));
+            color+=vec3f(.435,.522,.317)*plate(shine,.979,.009)*close;
+        }
+    }
+    return color;
 }

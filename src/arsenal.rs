@@ -219,7 +219,7 @@ impl State {
 }
 
 // Keep the flash and the circular burst on the visible side of the surface.
-fn wall(eye: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
+pub(crate) fn wall(eye: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
     let point = |d: f32| std::array::from_fn(|i| eye[i] + dir[i] * d);
     let (mut lo, mut hi) = (0., 110.);
     if world::clear(eye, point(hi)) {

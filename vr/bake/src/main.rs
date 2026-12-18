@@ -8,7 +8,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         concat!(
             include_str!("../../src/basin.wgsl"),
             "\n",
-            include_str!("../../src/materials.wgsl")
+            include_str!("../../src/materials.wgsl"),
+            "\n",
+            include_str!("../../../src/particles.wgsl"),
+            "\n",
+            include_str!("../../../src/atmosphere.wgsl"),
+            "\n",
+            include_str!("../../src/effects.wgsl")
         ),
         &[&layout::vertices()],
         &validator,

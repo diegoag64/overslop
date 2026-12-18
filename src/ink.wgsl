@@ -605,28 +605,7 @@ fn cel(light:f32,width:f32)->f32{
 }
 @fragment fn shadow(o:Painted)->@location(0) vec4f{
     let p=o.local.xz-vec2f(0.,.5);
-    if o.params.x==10. {
-        let q=p*vec2f(2.56,1.96);
-        let shoe=min(length(vec2f(abs(q.x)-.864,q.y)),length(q-vec2f(0.,.612)));
-        let d=min(shoe-.149,length(q)-.312);
-        return vec4f(.054,.036,.087,.29*(1.-smoothstep(.013,.19,d))+.281*(1.-smoothstep(.01,.063,d)));
-    }
-    if o.params.x==11. {
-        let q=p*vec2f(4.56,2.64);
-        let canopy=length(abs(q-vec2f(0.,.018))-vec2f(1.848,.879));
-        let bench=length(abs(q+vec2f(0.,.1665))-vec2f(1.149,.5425));
-        let body=length(max(abs(q+vec2f(0.,.1665))-vec2f(1.09,.52),vec2f(0.)));
-        let a=.46*(1.-smoothstep(.072,.243,min(canopy,bench)));
-        return vec4f(.059,.039,.103,a+.21*(1.-smoothstep(.0,.48,body)));
-    }
-    if o.params.x==9. {
-        let leaf=noise(o.world.xy*2.6)+.38*noise(o.world.xy*7.);
-        let shape=length(p)+.081*sin(p.x*23.+p.y*17.)+.08*leaf;
-        return vec4f(.066,.078,.119,(1.-plate(shape,.405,.024))*(.16+.31*plate(leaf,.57,.049)));
-    }
-    let d=length(p);
-    let opacity=select(1.,o.params.w,o.params.w>0.);
-    return vec4f(.067,.043,.113,opacity*(.29*(1.-plate(d,.335,.026))+.21*(1.-plate(d,.206,.044))));
+    return contactPaint(p,o.params.x,o.world,o.params.w);
 }
 // Optical depth along the camera ray through an exponential height field.
 fn fog(col:vec3f,pos:vec3f,dist:f32)->vec3f{

@@ -15,6 +15,13 @@ pub struct Combat {
     hurt: u32,
     confirm: u32,
     pending: Option<Shot>,
+    pub effects: super::effects::Effects,
+}
+#[derive(PartialEq)]
+pub struct Poses {
+    pub data: Vec<u8>,
+    pub shadows: Vec<[f32; 11]>,
+    pub sockets: [[f32; 3]; SLOTS],
 }
 struct Shot {
     muzzle: [f32; 3],
@@ -42,9 +49,6 @@ impl Combat {
         self.pending = None;
     }
     pub fn aim(&mut self, v: &View) {
-        if !self.active() {
-            return;
-        }
         let [x, y, z, yaw] = v.origin;
         let (s, c) = yaw.sin_cos();
         let rotate = |[a, b, d, _]: [f32; 4]| [a * c - d * s, -a * s - d * c, b];
@@ -53,7 +57,7 @@ impl Combat {
         let dir = rotate(v.gun[1]);
         let up = rotate(v.gun[2]);
         let arc = v.weapon == Some(1);
-        // Same grip-to-bore transform as the tracer in basin.wgsl.
+        // World-space bore at the trigger edge, before cosmetic recoil.
         let (reach, rise) = if arc { (0.45, 0.099) } else { (0.18, 0.102) };
         let muzzle = std::array::from_fn(|i| grip[i] + reach * dir[i] + rise * up[i]);
         self.pending = Some(Shot {
@@ -64,32 +68,47 @@ impl Combat {
         });
     }
     pub fn step(&mut self, body: &Motion) {
+        self.step_in_view(body, [body.x, body.y, body.eye()], [0., 1., 0.]);
+    }
+    pub fn step_in_view(&mut self, body: &Motion, eye: [f32; 3], forward: [f32; 3]) {
         self.hurt = self.hurt.saturating_sub(1);
         self.confirm = self.confirm.saturating_sub(1);
+        self.effects.advance();
+        if let Some(shot) = self.pending.take() {
+            let (damage, element) = if shot.arc { (22, 3) } else { (36, 0) };
+            if world::clear(eye, shot.grip) && world::clear(shot.grip, shot.muzzle) {
+                let before = self.horde.bots;
+                let hit = if self.active() {
+                    self.horde.shoot(shot.muzzle, shot.dir, damage, element)
+                } else {
+                    None
+                };
+                if hit.is_some() {
+                    self.confirm = 7;
+                }
+                self.effects.shot(
+                    shot.muzzle,
+                    shot.dir,
+                    shot.arc,
+                    hit,
+                    &before,
+                    &self.horde.bots,
+                );
+            }
+        }
         if !self.active() {
             return;
         }
         self.tick = self.tick.wrapping_add(1);
-        if let Some(shot) = self.pending.take() {
-            let eye = [body.x, body.y, body.eye()];
-            let (damage, element) = if shot.arc { (22, 3) } else { (36, 0) };
-            if world::clear(eye, shot.grip)
-                && world::clear(shot.grip, shot.muzzle)
-                && self
-                    .horde
-                    .shoot(shot.muzzle, shot.dir, damage, element)
-                    .is_some()
-            {
-                self.confirm = 7;
-            }
-        }
-        let damage = self.horde.tick([body.x, body.y, body.z], self.tick);
+        let damage = vr::tick_in_view(&mut self.horde, body, self.tick, eye, forward);
         if damage > 0 {
             self.health = self.health.saturating_sub(damage);
             self.hurt = 14;
         }
     }
-    pub fn paint(&self) -> Vec<u8> {
+    pub fn paint(&self) -> Poses {
+        let mut shadows = Vec::new();
+        let mut sockets = [[0.; 3]; SLOTS];
         let mut data = Vec::with_capacity(BYTES);
         let result = if !self.started {
             0.
@@ -116,6 +135,7 @@ impl Combat {
                 continue;
             }
             let alert = if b.charge > 0 || b.strike > 0 { 1. } else { 0. };
+            let (palette, socket) = vr::enemy_palette(b, self.tick, i, &mut shadows);
             data.extend(
                 [
                     b.x,
@@ -126,17 +146,22 @@ impl Combat {
                     b.flash as f32 / 6.,
                     alert,
                     b.hp as f32 / b.max_hp as f32,
-                    b.aim[0],
-                    b.aim[1],
-                    b.aim[2],
+                    socket[0],
+                    socket[1],
+                    socket[2],
                     vr::flight(b),
                 ]
                 .into_iter()
                 .flat_map(f32::to_le_bytes),
             );
-            data.extend(vr::enemy_palette(b, self.tick, i));
+            sockets[i] = socket;
+            data.extend(palette);
         }
         assert_eq!(data.len(), BYTES);
-        data
+        Poses {
+            data,
+            sockets,
+            shadows,
+        }
     }
 }

@@ -34,6 +34,43 @@ fn write(frame: &mut [u8], index: usize, p: Pose) {
     }
 }
 
+/// Take the authored gun action and trigger fingers out of camera space.
+/// The free glove stays in its own palm frame even during a weapon change.
+#[cfg(feature = "vr")]
+pub fn vr_grip(slot: usize, frame: usize) -> &'static [u8] {
+    static CLIPS: std::sync::OnceLock<Vec<[u8; SIZE]>> = std::sync::OnceLock::new();
+    let clips = CLIPS.get_or_init(|| {
+        let poses = include_bytes!("../assets/poses.bin");
+        let mut s = State::default();
+        s.weapon = 1;
+        s.flash = 100;
+        let free = palette(&s, poses, 0);
+        let mut clips = Vec::with_capacity(16);
+        for weapon in [4, 1] {
+            s.weapon = weapon;
+            for age in 0..8 {
+                s.flash = if age == 0 { 100 } else { age - 1 };
+                let held = palette(&s, poses, age as usize);
+                let mut clip = [0; SIZE];
+                for i in 0..CUFF {
+                    let left = matches!(i, PALM | 5..=19);
+                    let (source, root) = if left { (&free, PALM) } else { (&held, 0) };
+                    let base = joint(source, root);
+                    let turn = base.rotation.inverse();
+                    let mut p = joint(source, i);
+                    p.translation = turn.rotate(p.translation - base.translation) / base.scale.x;
+                    p.rotation = turn * p.rotation;
+                    p.scale = p.scale / base.scale.x;
+                    write(&mut clip, i, p);
+                }
+                clips.push(clip);
+            }
+        }
+        clips
+    });
+    &clips[slot * 8 + frame][..CUFF * 48]
+}
+
 fn ease(t: f32, start: f32, end: f32) -> f32 {
     let u = ((t - start) / (end - start)).clamp(0., 1.);
     u * u * (3. - 2. * u)

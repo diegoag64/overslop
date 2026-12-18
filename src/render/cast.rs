@@ -16,13 +16,40 @@ pub(super) const BUDGET: u64 = ((crate::enemies::CAPACITY * LINKS
 const LIBRARY: &[u8; 15 * RIG] = include_bytes!("../../assets/joints.bin");
 
 #[cfg(feature = "vr")]
-pub fn enemy_palette(b: &Bot, tick: u32, slot: usize) -> Vec<u8> {
+pub fn enemy_palette(
+    b: &Bot,
+    tick: u32,
+    slot: usize,
+    patches: &mut Vec<[f32; 11]>,
+) -> (Vec<u8>, [f32; 3]) {
     let mut item = contact::creature(b, b.kind as usize);
     let time = tick as f32 / 60. + slot as f32 * 0.529;
     let mut frame = Frame::default();
     let poses = solve(b, item, time, 42.);
     frame.palette(&mut item, &poses);
-    frame.matrices
+    shade(b, &poses, 1., &mut frame.shadows);
+    patches.extend(frame.shadows.into_iter().map(super::prints::patch));
+    let p = strike_origin(b, b.kind as usize, &poses, time, 42.);
+    (frame.matrices, [p.x, p.y, p.z])
+}
+
+fn strike_origin(b: &Bot, id: usize, rows: &[Pose; LINKS], tm: f32, age: f32) -> Vec3 {
+    // A launched arc keeps its departure point while the hand retracts.
+    // Charging bots hold their position and yaw from lock until impact.
+    let flight = b.flight_ticks();
+    if b.charge > 0 && b.charge < flight {
+        let mut launch = *b;
+        launch.charge = flight;
+        launch.flash = 0;
+        launch.stride = 0.;
+        launch.pace = 0.;
+        let dt = (flight - b.charge) as f32;
+        let pose = contact::creature(&launch, id);
+        let bind = solve(&launch, pose, tm - dt / 60., age - dt);
+        emitter(&launch, &bind, 1.)
+    } else {
+        emitter(b, rows, 1.)
+    }
 }
 
 fn joints(kind: u8) -> impl Iterator<Item = Joint> {
@@ -553,22 +580,7 @@ impl Frame {
         if paint {
             self.palette(&mut item, &rows[..n]);
         }
-        // A launched arc keeps its departure point while the hand retracts.
-        // Charging bots hold their position and yaw from lock until impact.
-        let flight = b.flight_ticks();
-        let source = if b.charge > 0 && b.charge < flight {
-            let mut launch = *b;
-            launch.charge = flight;
-            launch.flash = 0;
-            launch.stride = 0.;
-            launch.pace = 0.;
-            let dt = (flight - b.charge) as f32;
-            let pose = contact::creature(&launch, id);
-            let bind = solve(&launch, pose, tm - dt / 60., age as f32 - dt);
-            emitter(&launch, &bind, 1.)
-        } else {
-            emitter(b, &rows, 1.)
-        };
+        let source = strike_origin(b, id, &rows, tm, age as f32);
         (item, source)
     }
 }
