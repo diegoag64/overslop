@@ -13,7 +13,8 @@ struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<
 @group(0) @binding(10) var storeArt:texture_2d<f32>;
 @group(0) @binding(11) var arsenalArt:texture_2d<f32>;
 @group(0) @binding(12) var fossil:texture_2d<f32>;
-@group(0) @binding(13) var linear_sampler:sampler;
+@group(0) @binding(13) var wordmark:texture_2d<f32>;
+@group(0) @binding(14) var linear_sampler:sampler;
 
 fn rotate(p:vec2f,a:f32)->vec2f{
     return mat2x2f(cos(a),sin(a),-sin(a),cos(a))*p;
@@ -50,7 +51,8 @@ struct Paint {
         return Paint(clip,vec3f(0.),point,vec2f(-5.,0.),point,vec2f(0.),point);
     }
     if size.w== -6. {
-        let pos=view.head[3].xyz+view.head[2].xyz*1.55+view.head[0].xyz*point.x*.82+view.head[1].xyz*point.z*.615;
+        let board=view.offhand;
+        let pos=board[3].xyz+board[0].xyz*point.x*.82+board[1].xyz*point.z*.615;
         var clip=view.clip*vec4f(pos,1.);
         clip.z=clip.w*.99;
         return Paint(clip,vec3f(0.),point,vec2f(-6.,0.),point,point.xz*vec2f(.5,-.5)+.5,point);

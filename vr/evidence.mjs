@@ -118,13 +118,14 @@ add("PCVR spectator", [
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["Solo progression", "solo-title solo-roam solo-ready solo-arsenal solo-dpad solo-owned solo-results solo-retry", "Highlight Free Roam with the D-pad, then start solo with the pointer. Select Arc Comet with the D-pad, buy with A and retry at another crossroad after a simulated defeat."],
   ["OVERSLOP", "combo-links combo-active combo-wave", "The wrist meter fills on a slide and running jump. A dodge activates four seconds of OVERSLOP. The next KO sends an electric wave across the ground."],
   ["Basin map", "map-open map-aim map-pin map-route", "Raise the left wrist, aim at a destination, set a waypoint and follow the gold marker in the basin."],
   ["Pause menu", "pause pause-aim pause-guide pause-restart cancel resume", "Pause the run, point at Controls, check the bindings, cancel a restart and an options edit, then resume."],
   ["Build", "shop-mods shop-arsenal shop-aim shop-powers shop-hover shop-sale", "The right controller selects a tab and buys Fire Bomb while the run stays paused."],
   ["Powers", "cast-gravity cast-fire cast-storm", "Gravity Bomb, Fire Bomb and Storm Grenade after impact."],
   ["Later rounds", "round-5 round-20 round-21 round-30 round-warning", "The two Basin titans, the full 24-enemy roster and the Hollow Court."],
-  ["Controls and equipment", "controls graphics preview radar", "Compare the bindings page, graphics preview and launcher radar."],
+  ["Controls and equipment", "controls graphics graphics-lean preview radar", "Compare the bindings page, the fixed settings panel before and after an 18 cm lean, the graphics preview and the launcher radar."],
   ["Grappling", "hook-gloves hook-idle hook-aim hook-cast hook-swing hook-release", "Compare gloves and equipment at the same pose, then follow the sight, attachment, swing and release."],
   ["Basin and water", "basin lean offset pool pool-shift animated", "Check the fence disparity, world-locked surfaces, pool stability during a 1 mm shift and waterfall motion."],
   ["District travel", "district-west district-east district-court district-return", "The same scene visits the west, east and closed Court gates before returning to spawn."],

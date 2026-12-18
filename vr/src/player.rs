@@ -212,13 +212,8 @@ impl Player {
             let next = actions.pressed[NEXT];
             let prev = actions.pressed[PREV];
             if next != prev {
-                const ORDER: [usize; 8] = [4, 1, 2, 3, 5, 6, 7, 0];
-                let index = ORDER
-                    .iter()
-                    .position(|&id| id == self.combat.arsenal.id())
-                    .unwrap();
-                let id = ORDER[(index + if next { 1 } else { 7 }) % 8];
-                if self.combat.arsenal.select(id) {
+                if self.combat.arsenal.cycle(next) {
+                    let id = self.combat.arsenal.id();
                     self.combat.cancel();
                     self.fire_ready = false;
                     let cue = rogue_shooter_exact::audio::RELOADS[id]

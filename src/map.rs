@@ -20,6 +20,16 @@ pub enum MapTarget {
 
 #[cfg(feature = "vr")]
 impl MapTarget {
+    pub fn step(cursor: Option<[f32; 2]>, [dx, dy]: [i8; 2]) -> [f32; 2] {
+        let c = Chart::layout(1280., 900.);
+        let [x, y] = cursor.unwrap_or([c.left + c.side / 2., c.top + c.side / 2.]);
+        let step = c.side / 20.;
+        [
+            (x + dx as f32 * step).clamp(c.left, c.left + c.side),
+            (y - dy as f32 * step).clamp(c.top, c.top + c.side),
+        ]
+    }
+
     pub fn at([x, y]: [f32; 2]) -> Option<Self> {
         let c = Chart::layout(1280., 900.);
         let u = (x - c.left) / c.side;

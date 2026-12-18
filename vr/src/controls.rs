@@ -1,5 +1,57 @@
 //! Game actions use the independent inputs exposed by the pinned OpenXR host.
+use exact_game_core::math::Vec2;
 use host::input::{XrButton, XrInput};
+
+const PAD: [XrButton; 4] = [
+    XrButton::DpadUp,
+    XrButton::DpadDown,
+    XrButton::DpadLeft,
+    XrButton::DpadRight,
+];
+
+pub fn direction(input: &XrInput) -> Option<[i8; 2]> {
+    PAD.iter()
+        .position(|&key| input.hands[0].down(key))
+        .map(|i| [[0, 1], [0, -1], [-1, 0], [1, 0]][i])
+}
+
+#[derive(Default)]
+pub struct Dpad {
+    armed: Option<(u64, u32)>,
+}
+impl Dpad {
+    // Route each press once, even if the press itself changes the active page.
+    // Work on a copy so the physical poses and spectator inputs stay intact.
+    pub fn route(&mut self, pair: &host::StereoFrame, in_menu: bool) -> XrInput {
+        let mut input = pair.input;
+        let dir = direction(&input);
+        let left = &mut input.hands[0];
+        let tracked = pair.focused && input.head_tracked && left.active && left.tracked;
+        let space = (pair.focus_epoch, input.recenters);
+        let fresh = tracked && self.armed == Some(space);
+        self.armed = (tracked && dir.is_none()).then_some(space);
+        if let Some([x, y]) = dir {
+            if !fresh || !in_menu {
+                for button in PAD {
+                    left.buttons &= !button.bit();
+                }
+            }
+            if fresh {
+                if in_menu {
+                    left.stick = Vec2::new(x as f32, y as f32);
+                } else {
+                    left.buttons |= if y < 0 {
+                        XrButton::Primary
+                    } else {
+                        XrButton::Secondary
+                    }
+                    .bit();
+                }
+            }
+        }
+        input
+    }
+}
 
 pub const ACTIONS: [&str; 7] = [
     "Jump",

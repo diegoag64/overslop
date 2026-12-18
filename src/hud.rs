@@ -18,15 +18,17 @@ mod illustration;
 #[path = "map.rs"]
 mod map;
 mod market;
-mod preferences;
 #[cfg(feature = "vr")]
 pub(crate) mod pause;
+mod preferences;
 mod threat;
 #[cfg(feature = "handheld")]
 pub(crate) mod touch;
 pub(crate) const RETRY_DELAY: u32 = 49;
 const TOUCH: bool = cfg!(feature = "handheld");
 pub(crate) use market::shop_hit;
+#[cfg(feature = "vr")]
+pub use market::shop_step;
 
 const INK: u32 = 0x080F1C;
 const NAVY: u32 = 0x132337;
@@ -244,7 +246,7 @@ pub fn vr_drive(s: &State) -> impl Iterator<Item = [f32; 8]> {
 }
 
 #[cfg(feature = "vr")]
-pub(crate) fn vr_overlay(s: &State) -> Vec<[f32; 8]> {
+pub(crate) fn vr_overlay(s: &State, dpad: bool) -> Vec<[f32; 8]> {
     let mut items = Vec::with_capacity(if s.choosing { 1200 } else { 100 });
     let mut hud = Hud {
         team: None,
@@ -255,7 +257,7 @@ pub(crate) fn vr_overlay(s: &State) -> Vec<[f32; 8]> {
         h: 900.,
     };
     if s.choosing {
-        hud.market(s);
+        hud.market_sheet(s, dpad);
     } else {
         hud.boss_warning(s, &s.horde.bots[0], 292.);
     }
@@ -851,8 +853,13 @@ impl Hud<'_> {
     }
 
     fn ending(&mut self, s: &State) {
-        use crate::arena::ease;
         let t = s.hurt as f32 - crate::sim::FALL_IMPACT as f32;
+        self.ending_at(s, t, true);
+    }
+
+    // The tracked sheet shares the reveal and stats, with its own two buttons.
+    fn ending_at(&mut self, s: &State, t: f32, keyboard_prompt: bool) {
+        use crate::arena::ease;
         if t < 0. {
             return;
         }
@@ -916,7 +923,7 @@ impl Hud<'_> {
             self.fit(cx, top + 29., 43., w - 40., WHITE, value);
         }
         let reveal = RETRY_DELAY as f32;
-        if t >= reveal {
+        if keyboard_prompt && t >= reveal {
             let top = y + 166. + (1. - ease(t, reveal, reveal + 14.)) * 18. * motion;
             let prompt = if let Some(team) = self.team {
                 let spacing = 226_f32.min((self.w - 64.) / team.count as f32);

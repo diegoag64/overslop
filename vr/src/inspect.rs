@@ -34,6 +34,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "pause-guide",
         "pause-restart",
         "graphics",
+        "graphics-lean",
         "preview",
         "controls",
         "cancel",
@@ -87,6 +88,14 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "map-aim",
         "map-pin",
         "map-route",
+        "solo-title",
+        "solo-roam",
+        "solo-ready",
+        "solo-arsenal",
+        "solo-dpad",
+        "solo-owned",
+        "solo-results",
+        "solo-retry",
     ]
     .into_iter()
     .enumerate()
@@ -204,7 +213,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label.starts_with("pause")
             || matches!(
                 label,
-                "graphics" | "preview" | "controls" | "cancel" | "resume"
+                "graphics" | "graphics-lean" | "preview" | "controls" | "cancel" | "resume"
             )
         {
             use host::input::XrButton as Button;
@@ -256,6 +265,13 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             if label == "preview" {
                 edge(&mut pair.input, 0);
                 pair.input.hands[0].stick.x = -1.;
+            }
+            if matches!(label, "graphics-lean" | "preview") {
+                let shift = if label == "graphics-lean" { 0.18 } else { 0. };
+                pair.input.head.position.x = shift;
+                for (view, eye) in pair.views.iter_mut().zip([-0.032, 0.032]) {
+                    view.pose.position.x = eye + shift;
+                }
             }
             if label == "controls" {
                 pair.input.hands[1].stick.x = 1.;
@@ -559,8 +575,33 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
         }
+        if label.starts_with("solo-") {
+            solo_pose(basin, &mut pair, label)?;
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if label.starts_with("solo-") {
+            let run = &basin.player.combat;
+            let ok = match label {
+                "solo-title" | "solo-roam" => basin.pause.at_home(),
+                "solo-ready" => run.solo && run.inventory == 1 && run.wait > 0,
+                "solo-arsenal" => run.choosing && run.shop.tab == 1 && run.inventory == 1,
+                "solo-dpad" => {
+                    run.choosing && run.shop.cursor == [193., 351.] && run.credits == 100
+                }
+                "solo-owned" => run.choosing && run.inventory == 3 && run.credits == 10,
+                "solo-results" => basin.pause.board.pause.is_some_and(|s| {
+                    s.ready() && s.page == rogue_shooter_exact::vr::PausePage::Results
+                }),
+                _ => run.solo && run.entry == 3 && run.inventory == 1 && run.credits == 100,
+            };
+            if !ok {
+                return Err(format!(
+                    "unexpected state at {label}. fix: check title picking, purchases and retry"
+                )
+                .into());
+            }
+        }
         if matches!(
             label,
             "fire"
@@ -655,7 +696,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 "wrong weapon after stick flick; fix: select Arc Comet on right stick up".into(),
             );
         }
-        if matches!(label, "graphics" | "preview" | "controls" | "cancel") {
+        if matches!(
+            label,
+            "graphics" | "graphics-lean" | "preview" | "controls" | "cancel"
+        ) {
             let changed = basin.menu.quality != original;
             if changed != matches!(label, "preview" | "controls")
                 || basin.menu.open != (label != "cancel")
@@ -712,6 +756,29 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
+        if matches!(label, "solo-title" | "solo-roam") {
+            // Gold masthead and highlight on opposite buttons, in both eyes.
+            for (eye, pixels) in images.iter().enumerate() {
+                let gold = |x: usize, y: usize, w: usize, h: usize| {
+                    (y..y + h)
+                        .flat_map(|j| (x..x + w).map(move |i| 4 * (j * 960 + i)))
+                        .filter(|&p| pixels[p] > 225 && pixels[p + 1] > 125 && pixels[p + 2] < 120)
+                        .count()
+                };
+                let logo = gold(240, 230, 480, 90);
+                let play = gold(255, 537, 155, 40);
+                let roam = gold(550, 537, 155, 40);
+                let (selected, other) = if label == "solo-title" {
+                    (play, roam)
+                } else {
+                    (roam, play)
+                };
+                println!("{label}: {logo} logo pixels, {selected} selected pixels in eye {eye}");
+                if logo < 7500 || selected < 2100 || other > 500 {
+                    return Err(format!("missing title or wrong selection in {label} eye {eye}. fix: check logo and button projection").into());
+                }
+            }
+        }
         if label == "map-route" {
             // At the scripted destination the gold diamond is just above
             // the right-hand shopfront. Count the core, excluding the label.
@@ -734,6 +801,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             }
         }
         if extra.is_none()
+            && !label.starts_with("solo-")
             && !label.starts_with("combo-")
             && !label.starts_with("map-")
             && !label.starts_with("pause")
@@ -750,6 +818,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 "flight"
                     | "attack"
                     | "graphics"
+                    | "graphics-lean"
                     | "preview"
                     | "controls"
                     | "cancel"
@@ -773,7 +842,19 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         }
         if let Some(last) = previous.take() {
             for (a, b) in last.iter().zip(&images) {
-                if label == "hook-idle" {
+                if label == "graphics-lean" {
+                    // At 1.45 m the 18 cm sidestep projects 64 px left in
+                    // each eye. Compare rows inside the opaque settings panel.
+                    let error = |shift: usize| {
+                        (310..640)
+                            .flat_map(|y| (250..710).map(move |x| 4 * (960 * y + x)))
+                            .map(|i| u64::from(a[i].abs_diff(b[i - 4 * shift])))
+                            .sum::<u64>()
+                    };
+                    if error(64) * 3 >= error(0) {
+                        return Err("settings moved with the headset. fix: project Options from the fixed menu board".into());
+                    }
+                } else if label == "hook-idle" {
                     // Same pose, first with gloves and then with equipment.
                     // Both controller silhouettes must change in each eye.
                     for range in [55..350, 580..935] {
@@ -950,6 +1031,90 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     Ok(())
 }
 
+fn solo_pose(basin: &mut Basin, pair: &mut StereoFrame, label: &str) -> Result<()> {
+    use host::input::XrButton as Button;
+    if label == "solo-title" {
+        basin.player = Default::default();
+        basin.pause = pause::Pause::home();
+        basin.inspection_time = 0.;
+        let submissions = pair.submissions;
+        *pair = synthetic();
+        pair.submissions = submissions;
+    }
+    pair.time = xr::Time::from_nanos(basin.previous.unwrap_or_default() + 16_666_667);
+    pair.input.hands[0].active = true;
+    pair.input.hands[0].tracked = true;
+    pair.input.hands[0].buttons = 0;
+    let hand = &mut pair.input.hands[1];
+    hand.active = true;
+    hand.tracked = true;
+    hand.buttons = 0;
+    hand.grip.position.x = 0.22;
+    hand.grip.position.y = -0.24;
+    hand.grip.position.z = -0.46;
+    let click = Button::Trigger.bit();
+    let mut step = |buttons, x, y| -> Result<()> {
+        aim_board(&mut pair.input.hands[1], x, y);
+        pair.input.hands[1].buttons = buttons;
+        basin.frames(pair, true)?;
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+        Ok(())
+    };
+    match label {
+        "solo-title" => aim_board(&mut pair.input.hands[1], 640., 870.),
+        "solo-roam" => {
+            aim_board(&mut pair.input.hands[1], 430., 560.);
+            pair.input.hands[0].buttons = Button::DpadRight.bit();
+        }
+        "solo-ready" => {
+            step(0, 855., 560.)?;
+            step(click, 430., 560.)?;
+            pair.input.hands[1].buttons = 0;
+        }
+        "solo-arsenal" => {
+            step(Button::Primary.bit(), 640., 185.)?;
+            step(0, 640., 185.)?;
+            pair.input.hands[1].buttons = click;
+        }
+        "solo-dpad" => {
+            for buttons in [0, Button::DpadDown.bit(), 0] {
+                pair.input.hands[0].buttons = buttons;
+                basin.frames(pair, true)?;
+                pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+            }
+            pair.input.hands[0].buttons = Button::DpadLeft.bit();
+        }
+        "solo-owned" => pair.input.hands[1].buttons = Button::Primary.bit(),
+        "solo-results" => {
+            step(Button::Secondary.bit(), 640., 450.)?;
+            pair.input.hands[1].buttons = 0;
+            // Let the first wave actually defeat the stationary player so the
+            // results reflect an elapsed run, including the purchased weapon.
+            for _ in 0..3600 {
+                basin.player.combat.step(&basin.player.body);
+                if basin.player.combat.health == 0 {
+                    break;
+                }
+            }
+            if basin.player.combat.health > 0 || basin.player.combat.wave != 1 {
+                return Err(
+                    "missing solo defeat. fix: verify the first wave and combat clock".into(),
+                );
+            }
+            for _ in 0..10 {
+                basin.frames(pair, true)?;
+                pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 100_000_000);
+            }
+            aim_board(&mut pair.input.hands[1], 430., 665.);
+        }
+        _ => {
+            step(click, 430., 665.)?;
+            pair.input.hands[1].buttons = 0;
+        }
+    }
+    Ok(())
+}
+
 // At half size each pixel should average the corresponding four source
 // texels in linear light. Check the center where fine detail was aliasing.
 fn check_preview(full: &[u8], half: &[u8]) -> Result<()> {
@@ -1082,9 +1247,201 @@ pub fn cliff_pose(left: &mut host::input::XrController) {
 }
 
 #[test]
-fn pause_does_not_open_options_or_erase_momentum() {
+fn frame_dpad_navigates_without_leaking_into_play() {
+    use host::input::XrButton::*;
+    let mut basin = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    aim_board(&mut pair.input.hands[1], 640., 870.);
+    let mut frame = |b: &mut Basin, l: u32, r: u32, focused: bool| {
+        pair.input.hands[0].buttons = l;
+        pair.input.hands[1].buttons = r;
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 11_111_111);
+        pair.focused = focused;
+        b.frames(&pair, false).unwrap();
+    };
+    let mut tap = |b: &mut Basin, l, r| {
+        frame(b, 0, 0, true);
+        frame(b, l, r, true);
+    };
+    let a = Primary.bit();
+    let back = Secondary.bit();
+    let row = |b: &Basin| b.pause.board.pause.unwrap().row;
+    tap(&mut basin, DpadRight.bit(), 0);
+    assert_eq!(row(&basin), 1);
+    tap(&mut basin, DpadDown.bit(), 0);
+    assert_eq!(row(&basin), 3);
+    tap(&mut basin, 0, a);
+    assert!(basin.menu.open);
+    let bindings = basin.menu.bindings;
+    tap(&mut basin, DpadUp.bit(), 0);
+    tap(&mut basin, DpadRight.bit(), 0);
+    assert_ne!(bindings, basin.menu.bindings);
+    tap(&mut basin, DpadUp.bit(), 0);
+    let original = basin.menu.quality;
+    tap(&mut basin, DpadDown.bit(), 0);
+    tap(&mut basin, DpadLeft.bit(), 0);
+    assert!(basin.menu.open && basin.menu.quality != original);
+    tap(&mut basin, 0, back);
+    assert_eq!(basin.menu.quality, original);
+    assert_eq!(basin.menu.bindings, bindings);
+    tap(&mut basin, DpadUp.bit(), 0);
+    tap(&mut basin, DpadLeft.bit(), 0);
+    assert_eq!(row(&basin), 0);
+    tap(&mut basin, 0, a);
+    assert!(basin.player.combat.solo);
+    tap(&mut basin, DpadDown.bit(), 0);
+    assert!(basin.pause.open);
+    for _ in 0..5 {
+        frame(&mut basin, DpadDown.bit(), 0, true);
+    }
+    assert_eq!(row(&basin), 0);
+    frame(&mut basin, 0, 0, true);
+    for focused in [true, true, false, true, true] {
+        frame(&mut basin, DpadDown.bit(), 0, focused);
+    }
+    assert_eq!(row(&basin), 1);
+    frame(&mut basin, 0, back, true);
+    assert!(!basin.pause.open);
+    assert!(!basin.player.combat.pending_power);
+}
+
+#[test]
+fn frame_dpad_build_buys_only_the_highlighted_card_once() {
+    use host::input::XrButton::*;
+    let mut b = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    aim_board(&mut pair.input.hands[1], 980., 305.);
+    let mut tap = |b: &mut Basin, l, r| {
+        for (left, right) in [(0, 0), (l, r), (l, r)] {
+            pair.input.hands[0].buttons = left;
+            pair.input.hands[1].buttons = right;
+            pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 11_111_111);
+            b.frames(&pair, false).unwrap();
+        }
+    };
+    tap(&mut b, 0, Primary.bit());
+    tap(&mut b, 0, Primary.bit());
+    assert!(b.player.combat.choosing);
+    tap(&mut b, DpadRight.bit(), 0);
+    tap(&mut b, 0, Primary.bit());
+    assert_eq!(b.player.combat.shop.tab, 1);
+    tap(&mut b, DpadDown.bit(), 0);
+    assert!(!b.pause.open);
+    tap(&mut b, DpadLeft.bit(), 0);
+    assert_eq!(b.player.combat.shop.cursor, [193., 351.]);
+    tap(&mut b, 0, Primary.bit());
+    let run = &b.player.combat;
+    assert!(run.choosing && run.credits == 10 && run.inventory == 3);
+    tap(&mut b, 0, Secondary.bit());
+    assert!(!b.player.combat.choosing);
+}
+
+#[test]
+fn title_play_purchases_and_retries_use_the_solo_inventory() {
     use host::input::XrButton as Button;
     let mut basin = Basin::new().unwrap();
+    let mut pair = synthetic();
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    let mut frame = |b: &mut Basin, buttons, stick, x, y| {
+        let hand = &mut pair.input.hands[1];
+        hand.buttons = buttons;
+        hand.stick.y = stick;
+        aim_board(hand, x, y);
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+        b.frames(&pair, false).unwrap();
+    };
+    let a = Button::Primary.bit();
+    let trigger = Button::Trigger.bit();
+    frame(&mut basin, a, 0., 440., 560.);
+    assert!(basin.pause.open, "start on the main menu even if A is held");
+    frame(&mut basin, 0, 0., 440., 560.);
+    frame(&mut basin, trigger, 0., 440., 560.);
+    assert!(!basin.pause.open);
+    let run = &basin.player.combat;
+    assert!(run.started);
+    assert_eq!(
+        (run.wave, run.wait, run.credits, run.inventory, run.weapon),
+        (0, 60, 100, 1, 0)
+    );
+    let entry = run.entry;
+    let ammo = run.ammo;
+    frame(&mut basin, trigger, 1., 440., 560.);
+    assert_eq!(basin.player.combat.ammo, ammo);
+    assert!(!basin.player.combat.arsenal.select(4));
+    frame(&mut basin, 0, 0., 440., 560.);
+    frame(&mut basin, 0, -1., 440., 560.);
+    assert_eq!(basin.player.combat.weapon, 0);
+    frame(&mut basin, a, 0., 640., 185.);
+    frame(&mut basin, 0, 0., 640., 185.);
+    let wait = basin.player.combat.wait;
+    for x in [640., 180.] {
+        let y = if x == 640. { 185. } else { 360. };
+        frame(&mut basin, 0, 0., x, y);
+        frame(&mut basin, trigger, 0., x, y);
+    }
+    let run = &basin.player.combat;
+    assert_eq!(
+        (run.wait, run.inventory, run.weapon, run.credits),
+        (wait, 3, 1, 10)
+    );
+    frame(&mut basin, a, 0., 640., 450.);
+    for (stick, id) in [(1., 0), (-1., 1)] {
+        frame(&mut basin, 0, 0., 640., 450.);
+        frame(&mut basin, 0, stick, 640., 450.);
+        assert_eq!(basin.player.combat.weapon, id);
+    }
+    for _ in 0..60 {
+        frame(&mut basin, 0, 0., 640., 450.);
+    }
+    assert_eq!(basin.player.combat.horde.remaining(), 9);
+    basin.player.combat.health = 0;
+    for _ in 0..70 {
+        frame(&mut basin, a, 0., 430., 665.);
+    }
+    assert_eq!(basin.player.combat.health, 0);
+    frame(&mut basin, 0, 0., 430., 665.);
+    frame(&mut basin, a, 0., 430., 665.);
+    let run = &basin.player.combat;
+    assert_eq!(
+        (run.inventory, run.weapon, run.credits, run.health),
+        (1, 0, 100, 100)
+    );
+    assert_eq!(run.entry, entry.wrapping_add(3));
+    // A second defeat must start a new reveal after the first retry.
+    basin.player.combat.health = 0;
+    frame(&mut basin, 0, 0., 850., 665.);
+    assert!(basin.pause.open);
+    assert!(!basin.pause.board.pause.unwrap().ready());
+    for _ in 0..55 {
+        frame(&mut basin, 0, 0., 850., 665.);
+    }
+    frame(&mut basin, trigger, 0., 850., 665.);
+    assert!(basin.pause.at_home());
+    frame(&mut basin, trigger, 0., 850., 560.);
+    assert!(basin.pause.at_home());
+    frame(&mut basin, 0, 0., 850., 560.);
+    frame(&mut basin, trigger, 0., 850., 560.);
+    assert!(!basin.pause.open);
+    let roam = &basin.player.combat;
+    assert!(!roam.started && !roam.solo);
+    assert_eq!((roam.inventory, roam.weapon), (255, 4));
+}
+
+#[test]
+fn pause_does_not_open_options_or_erase_momentum() {
+    use host::input::XrButton as Button;
+    let mut basin = Basin::free_roam().unwrap();
     let mut pair = synthetic();
     for h in &mut pair.input.hands {
         h.active = true;
@@ -1118,7 +1475,7 @@ fn pause_does_not_open_options_or_erase_momentum() {
 fn restart_and_end_require_a_fresh_confirmation_and_keep_preferences() {
     use host::input::XrButton as Button;
     use rogue_shooter_exact::vr::PausePage;
-    let mut basin = Basin::new().unwrap();
+    let mut basin = Basin::free_roam().unwrap();
     let mut pair = synthetic();
     for h in &mut pair.input.hands {
         h.active = true;
@@ -1157,7 +1514,8 @@ fn restart_and_end_require_a_fresh_confirmation_and_keep_preferences() {
         }
         frame(&mut basin, 0, 0, 851., 566., true);
         frame(&mut basin, 0, trigger, 851., 566., true);
-        assert!(!basin.pause.open);
+        assert_eq!(basin.pause.at_home(), page == PausePage::End);
+        assert_eq!(basin.pause.open, page == PausePage::End);
         assert_eq!(
             basin.player.body.x,
             rogue_shooter_exact::motion::Motion::default().x
@@ -1184,7 +1542,7 @@ fn restart_and_end_require_a_fresh_confirmation_and_keep_preferences() {
 #[test]
 fn pause_from_build_preserves_the_tab_and_consumes_the_resume_trigger() {
     use host::input::XrButton as Button;
-    let mut basin = Basin::new().unwrap();
+    let mut basin = Basin::free_roam().unwrap();
     let mut pair = synthetic();
     for h in &mut pair.input.hands {
         h.active = true;
@@ -1232,7 +1590,7 @@ fn wrist_pose(pair: &mut StereoFrame, flipped: bool) {
 #[test]
 fn wrist_map_requires_deliberate_roll_and_fresh_trigger() {
     use host::input::XrButton as Button;
-    let mut b = Basin::new().unwrap();
+    let mut b = Basin::free_roam().unwrap();
     let mut p = synthetic();
     let step = |b: &mut Basin, p: &mut StereoFrame| {
         p.time = xr::Time::from_nanos(p.time.as_nanos() + 50_000_000);
@@ -1294,6 +1652,16 @@ fn wrist_map_requires_deliberate_roll_and_fresh_trigger() {
     p.input.hands[1].buttons = Button::Primary.bit();
     step(&mut b, &mut p);
     assert_eq!(b.pause.waypoint(), None);
+    p.input.hands[1].buttons = 0;
+    step(&mut b, &mut p);
+    p.input.hands[0].buttons = Button::DpadRight.bit();
+    step(&mut b, &mut p);
+    let cursor = b.pause.board.pause.unwrap().pointer.unwrap();
+    assert!(cursor[0] > 437.);
+    p.input.hands[0].buttons = 0;
+    p.input.hands[1].buttons = Button::Trigger.bit();
+    step(&mut b, &mut p);
+    assert_eq!(b.pause.waypoint(), Some([50., 360.]));
     p.input.hands[1].buttons = 0;
     step(&mut b, &mut p);
     p.input.hands[1].buttons = Button::Secondary.bit();

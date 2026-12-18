@@ -88,6 +88,28 @@ pub(crate) fn shop_hit(pos: [f32; 2], page: u8) -> Option<ShopAction> {
     pick(pos, page, false)
 }
 
+// The VR D-pad points at the same rectangles as the tracked controller.
+// Row zero is the tab bar, followed by cards and the Mods service strip.
+#[cfg(feature = "vr")]
+pub fn shop_step(page: u8, focus: &mut Option<[usize; 2]>, [dx, dy]: [i8; 2]) -> [f32; 2] {
+    let [col, row] = focus.get_or_insert([page as usize, 0]);
+    let last = match page {
+        0 => 4,
+        1 => 2,
+        _ => 1,
+    };
+    *row = row.saturating_add_signed(-(dy as isize)).min(last);
+    let width = if page == 1 && *row != 0 { 4 } else { 3 };
+    *col = ((*col).min(width - 1) as isize + dx as isize).rem_euclid(width as isize) as usize;
+    let [x, y, w, h] = match (*row, page, *col) {
+        (0, _, i) => tab(i, false),
+        (4, 0, 2) => reroll(false),
+        (4, 0, i) => supply_button(i, false),
+        (r, _, i) => product_rect(page, (r - 1) * width + i, false),
+    };
+    [x + w * 0.5, y + h * 0.5]
+}
+
 fn pick([x, y]: [f32; 2], page: u8, narrow: bool) -> Option<ShopAction> {
     let hit = |[u, v, w, h]: Rect| x >= u && x <= u + w && y >= v && y <= v + h;
     if let Some(i) = (0..3).find(|&i| hit(tab(i, narrow))) {
@@ -197,6 +219,10 @@ impl Hud<'_> {
     }
 
     pub(super) fn market(&mut self, s: &State) {
+        self.market_sheet(s, false);
+    }
+
+    pub(super) fn market_sheet(&mut self, s: &State, dpad: bool) {
         // Keep the whole sheet inside the viewport. Touch has its own controls
         // along the lower edge, and the stacked sheet leaves space for them.
         let narrow = self.w / self.h < 1.04 && !s.shop.pointer;
@@ -474,7 +500,9 @@ impl Hud<'_> {
                 17.,
                 930.,
                 COOL,
-                if cfg!(feature = "vr") {
+                if dpad {
+                    "D-PAD   MOVE          A   SELECT          X   RESUME"
+                } else if cfg!(feature = "vr") {
                     "RIGHT TRIGGER   SELECT          A   RESUME"
                 } else if TOUCH {
                     "TAP A CARD TO BUY, EQUIP OR UPGRADE"

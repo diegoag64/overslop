@@ -7,6 +7,8 @@ use super::*;
 pub enum PausePage {
     #[default]
     Run,
+    Home,
+    Results,
     Guide,
     Map,
     Restart,
@@ -21,6 +23,7 @@ pub struct PauseSheet {
     pub keys: [&'static str; 7],
     pub frame: bool,
     pub started: bool,
+    pub reveal: f32,
     pub runner: [f32; 3],
     pub waypoint: Option<[f32; 2]>,
 }
@@ -28,6 +31,8 @@ pub struct PauseSheet {
 impl PauseSheet {
     pub fn labels(&self) -> &'static [&'static str] {
         match self.page {
+            PausePage::Home => &["PLAY", "FREE ROAM", "CONTROLS", "OPTIONS"],
+            PausePage::Results => &["NEW RUN", "MAIN MENU"],
             PausePage::Run if self.started => &[
                 "RESUME",
                 "OPTIONS",
@@ -36,7 +41,14 @@ impl PauseSheet {
                 "RESTART RUN",
                 "END RUN",
             ],
-            PausePage::Run => &["RESUME", "OPTIONS", "CONTROLS", "BASIN MAP", "START RUN"],
+            PausePage::Run => &[
+                "RESUME",
+                "OPTIONS",
+                "CONTROLS",
+                "BASIN MAP",
+                "START PRACTICE",
+                "MAIN MENU",
+            ],
             PausePage::Guide => &["BACK"],
             PausePage::Map => &[],
             PausePage::Restart => &["CANCEL", "RESTART RUN"],
@@ -45,12 +57,18 @@ impl PauseSheet {
     }
     fn button(&self, row: usize) -> [f32; 4] {
         match self.page {
+            PausePage::Home if row < 2 => [230. + row as f32 * 420., 510., 400., 100.],
+            PausePage::Home => [326. + (row - 2) as f32 * 320., 650., 308., 61.],
+            PausePage::Results => [242. + row as f32 * 414., 622., 382., 78.],
             PausePage::Run => [179., 270. + row as f32 * 71., 396., 57.],
             PausePage::Guide => [474., 700., 332., 56.],
             _ => [242. + row as f32 * 414., 534., 382., 74.],
         }
     }
     pub fn hit(&self) -> Option<usize> {
+        if !self.ready() {
+            return None;
+        }
         let [x, y] = self.pointer?;
         (0..self.labels().len()).find(|&row| {
             let s = Slab::within(self.button(row));
@@ -59,6 +77,71 @@ impl PauseSheet {
             (0.0..=s.h).contains(&dy) && (0.0..=s.w).contains(&dx)
         })
     }
+    pub fn ready(&self) -> bool {
+        self.page != PausePage::Results || self.reveal >= RETRY_DELAY as f32
+    }
+
+    fn home(&self, hud: &mut Hud<'_>) {
+        // The original SVG wordmark and gold plates float over the live falls.
+        hud.shape([207., 68., 866., 187.2], WHITE, 1., 900, -0.05236);
+        hud.slab(442., 255., 402., 50., GOLD);
+        hud.slab(438., 250., 402., 50., INK);
+        hud.centered(640., 260., 28., WHITE, "ENDLESS ARENA");
+        for (i, label) in self.labels().iter().enumerate() {
+            let face = Slab::within(self.button(i));
+            let hot = self.row == i;
+            let major = i < 2;
+            let accent = if hot { GOLD } else { STEEL };
+            hud.paint(face.part(3., 7., face.w, face.h), INK, 1.);
+            hud.paint(face, INK, 1.);
+            let x = face.left_at(face.h * 0.5) + face.w * 0.5;
+            if major {
+                let fill = face.part(5., 5., face.w - 10., face.h - 10.);
+                hud.shape(
+                    [fill.x, fill.y, fill.w, fill.h],
+                    if hot { GOLD } else { NAVY },
+                    1.,
+                    901,
+                    SLANT,
+                );
+                let ink = if hot { INK } else { WHITE };
+                let size = 46_f32.min((face.w - 106.) / width(1., label));
+                hud.centered(x - 30., face.y + (face.h - size) * 0.5, size, ink, label);
+                let start = x - 30. + width(size, label) * 0.5 + 24.;
+                for dx in [0., 17.] {
+                    let u = start + dx;
+                    let v = face.y + 50.;
+                    hud.line([u, v - 16.], [u + 11., v + 1.], 8., ink);
+                    hud.line([u + 11., v - 1.], [u - 3., v + 16.], 8., ink);
+                }
+            } else {
+                hud.paint(face.part(0., face.h - 4., face.w, 4.), accent, 1.);
+                hud.centered(x, face.y + 14., 29., if hot { GOLD } else { WHITE }, label);
+            }
+        }
+        let hint = match self.row {
+            0 => "SOLO   /   YELLOWJACKET   /   100 CR",
+            1 => "EXPLORE THE BASIN   /   ALL WEAPONS",
+            2 => "MOVEMENT   /   COMBAT   /   GRAPPLE",
+            _ => "GRAPHICS   /   AUDIO   /   BINDINGS",
+        };
+        hud.paint(Slab::within([302., 425., 676., 53.]), INK, 0.92);
+        hud.centered(640., 439., 25., WHITE, hint);
+        hud.paint(Slab::within([249., 764., 782., 50.]), INK, 0.92);
+        hud.fit(
+            640.,
+            778.,
+            21.,
+            740.,
+            COOL,
+            if self.frame {
+                "R TRIGGER   SELECT     L STICK / D-PAD   MOVE     A   ACCEPT"
+            } else {
+                "R TRIGGER   SELECT       L STICK   MOVE       A   ACCEPT"
+            },
+        );
+    }
+
     pub fn overlay(&self, s: &State) -> Vec<[f32; 8]> {
         let mut items = Vec::with_capacity(560);
         let mut hud = Hud {
@@ -73,11 +156,23 @@ impl PauseSheet {
             hud.vr_chart(s, self);
             return items.into_iter().map(Item::vr_sprite).collect();
         }
+        if self.page == PausePage::Home {
+            self.home(&mut hud);
+            self.cursor(&mut hud);
+            return items.into_iter().map(Item::vr_sprite).collect();
+        }
         hud.shape([102., 35., 1076., 822.], INK, 0.96, 0, 0.);
         hud.shape([102., 35., 1076., 9.], GOLD, 1., 0, 0.);
         hud.shape([160., 772., 960., 3.], STEEL, 1., 0, 0.);
         let back = if self.frame { "X" } else { "B" };
         match self.page {
+            PausePage::Home => unreachable!(),
+            PausePage::Results => {
+                hud.ending_at(s, self.reveal, false);
+                if !self.ready() {
+                    return items.into_iter().map(Item::vr_sprite).collect();
+                }
+            }
             PausePage::Run => {
                 hud.title(
                     66.,
@@ -158,7 +253,11 @@ impl PauseSheet {
             PausePage::Guide => {
                 hud.title(
                     66.,
-                    "RUN PAUSED",
+                    if self.started {
+                        "RUN PAUSED"
+                    } else {
+                        "OVERSLOP"
+                    },
                     "CONTROLS",
                     "JUMP ALONG A WALL TO RUN. PUSH FORWARD AND HOLD JUMP TO CLIMB.",
                     CYAN,
@@ -209,7 +308,7 @@ impl PauseSheet {
                     if restart {
                         "RETURN TO SPAWN AND START ROUND 1."
                     } else {
-                        "RETURN TO FREE ROAM AT BASIN SPAWN."
+                        "RETURN TO THE MAIN MENU."
                     },
                     RED,
                 );
@@ -244,21 +343,27 @@ impl PauseSheet {
                 label,
             );
         }
+        let move_input = if self.frame {
+            "L STICK / D-PAD"
+        } else {
+            "L STICK"
+        };
         hud.fit(
             640.,
             795.,
             20.,
             940.,
             COOL,
-            &format!(
-                "R TRIGGER   SELECT       L STICK   MOVE       A   ACCEPT       {back}   BACK"
-            ),
+            &format!("R TRIGGER   SELECT     {move_input}   MOVE     A   ACCEPT     {back}   BACK"),
         );
+        self.cursor(&mut hud);
+        items.into_iter().map(Item::vr_sprite).collect()
+    }
+    fn cursor(&self, hud: &mut Hud<'_>) {
         if let Some([x, y]) = self.pointer {
             hud.mark(x, y, 24., INK, 1);
             hud.mark(x, y, 18., CYAN, 1);
             hud.mark(x, y, 9., WHITE, 1);
         }
-        items.into_iter().map(Item::vr_sprite).collect()
     }
 }

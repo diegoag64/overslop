@@ -350,9 +350,10 @@ pub fn instances(
     poses: &Poses,
     view: &View,
     input: &host::input::XrInput,
-    menu: bool,
+    options_open: bool,
     shadows: &[[f32; 11]],
 ) -> Vec<u8> {
+    let menu = view.board.is_some();
     let mut out = Batch::default();
     let [x, y, z, yaw] = view.origin;
     let (s, c) = yaw.sin_cos();
@@ -506,17 +507,26 @@ pub fn instances(
             out.text(wrist, 0., &info, 314., 1.);
         }
     }
-    if !menu && combat.started && !combat.active() {
+    if !menu && combat.started && !combat.active() && !(combat.solo && combat.health == 0) {
         let won = combat.health > 0;
+        let starting = combat.wave == 0;
         out.push(309., head, f32::from(won), ZERO, ZERO);
         out.text(
             head,
             0.,
-            if won { "ROUND CLEAR" } else { "KNOCKED OUT" },
+            if starting {
+                "GET READY"
+            } else if won {
+                "ROUND CLEAR"
+            } else {
+                "KNOCKED OUT"
+            },
             310.,
             0.,
         );
-        let hint = if won {
+        let hint = if starting {
+            "ROUND 1   A BUILD".into()
+        } else if won {
             format!(
                 "+{} CR   A BUILD   {}S",
                 combat.round_pay,
@@ -528,18 +538,20 @@ pub fn instances(
         out.text(head, 0., &hint, 310., 1.);
     }
     let boss = &combat.horde.bots[0];
-    if view.board.is_some() || (!menu && combat.running() && boss.hp > 0 && boss.kind >= 12) {
-        let kind = if view.board.is_some() { 320. } else { 322. };
-        let overlay = if let Some(sheet) = view.board.and_then(|board| board.pause) {
+    // Options draws a texture on the same board instead of the parent sheet.
+    let board = view.board.filter(|_| !options_open);
+    if board.is_some() || (!menu && combat.running() && boss.hp > 0 && boss.kind >= 12) {
+        let kind = if board.is_some() { 320. } else { 322. };
+        let overlay = if let Some(sheet) = board.and_then(|board| board.pause) {
             sheet.overlay(combat)
         } else {
-            combat.arsenal.overlay()
+            combat.arsenal.overlay(board.is_some_and(|b| b.using_pad()))
         };
         for [x, y, w, h, color, alpha, shape, angle] in overlay {
             out.push(kind, [x, y, w], h, [color, alpha, shape], [angle, 0., 0.]);
         }
     }
-    if let Some(board) = view.board {
+    if let Some(board) = board {
         if let Some([a, b]) = board.beam {
             let [start, end] = [a, b].map(|[x, y, z]| basin(x, y, z));
             out.line(start, end, 0.002, 0x38f6ff, 0.75);

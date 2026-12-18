@@ -1,8 +1,22 @@
 # OVERSLOP on Steam Frame
 
-This Windows x64 preview puts you at the runner's spawn in the basin. Look around
-and lean to inspect the waterfall, waterwheel and storefront. The first tracked
-head position sets the origin. A runtime recenter sets it again. Exit through SteamVR.
+This Windows x64 build opens on the main menu above the live Basin. Point the
+right controller and tap the trigger, or use the left D-pad or stick and press
+**A**. Each D-pad press moves once. Aim the right controller at another
+part of the board to use the pointer again.
+The menu opens level at eye height in the direction you're facing. Options
+and its Controls tab stay in the same place as the parent menu while you
+look around or lean. Recenter in SteamVR to bring the panel back in front
+of you. Exit through SteamVR.
+
+- **Play** starts a solo run at one of eight crossroads with the Yellowjacket
+  and 100 CR. Press **A** to open Build, even before the first wave arrives.
+  Select **Arsenal** and buy a weapon to equip it and add it to the rotation.
+- **Free Roam** starts at the waterfall with the Sidewinder and all eight
+  weapons. Explore without enemies, or press **A** to start a practice run
+  with the full arsenal. Pause and choose **Main Menu** to leave free roam.
+- **Controls** shows your current bindings. **Options** opens graphics, audio,
+  haptics, spectator and controller settings. Both return to the main menu.
 
 ## Controls
 
@@ -16,13 +30,14 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | Left trigger | Aim with the left hand, hold to grapple, release to coast |
 | Right stick left or right | Turn 30 degrees, then center the stick before turning again |
 | Right controller | Position the grip and aim the barrel |
-| A | Start a run, toggle Build during a run, or retry after defeat |
+| A | Accept a menu selection, start practice in Free Roam or toggle Build during a run |
 | D-pad up | Cast the equipped power along the left launcher |
 | Right trigger in Build | Select the card, tab or button under the beam |
 | Right trigger | Fire along the barrel or sweep with Fang. Hold to repeat |
 | Right stick up / down | Next / previous weapon. Center the stick between selections |
 | Right stick click | Reload a partially used magazine |
-| D-pad down or View | Open the pause menu or return to play |
+| D-pad down | Pause during play. Move down in a menu |
+| View | Open the pause menu or return to play |
 
 Center the sticks and release the buttons after returning from the dashboard.
 Traversal uses the game's 60 Hz movement and collision code across the
@@ -34,14 +49,17 @@ mechanical grapple launcher on the left. To restore the original gloves,
 pause, choose **Options**, change **Hands** to **Gloves** and press A. This preference is
 independent of the graphics preset and leaves the controls unchanged.
 
-Press A to fight the nine bots in wave one. The next round starts automatically.
+The first nine bots arrive one second into solo play. Subsequent rounds start automatically.
 Raise the launcher to see the radar, round and credits. The lower row shows
 kills until you buy a power, then its cooldown and readiness. The top of the radar follows your gaze. Red
 chevrons mark distant targets. They turn gold during a windup. Wounded
 bots show a health bar. The enemy director uses the tracked head pose.
 
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
-flashes at the edge of your vision. Press A after defeat to start a fresh run.
+flashes at the edge of your vision. After a solo defeat, the results sheet
+shows the round, kills, credits earned and elapsed time. Choose **New Run**
+for a fresh loadout at the next crossroad or **Main Menu** to change modes.
+After a practice defeat, press **A** to play again.
 
 ### Trigger OVERSLOP
 
@@ -65,10 +83,13 @@ During combat or a round break, press A to pause and place the Build sheet
 in front of you. Look around or lean in to read it. Point the right controller
 and tap its trigger to select. Choose **Resume** or press A to return.
 Release the trigger before firing. Pausing in Build keeps the current tab.
+On Frame, use the D-pad to move between tabs and cards. In this mode **A**
+selects the highlighted tab or buys the highlighted card. **X** resumes.
+Move up to the tab bar to change departments.
 
 - **Mods** offers perks, defensive modules, supplies and rerolls.
-- **Arsenal** keeps all eight base weapons available for VR cycling. Equip
-  a weapon, then select it again to buy the next tier.
+- **Arsenal** sells weapons at the same prices as the browser game. Select
+  the equipped weapon again for Mk 2 (180 CR) or Mk 3 (310 CR).
 - **Powers** offers Gravity Bomb, Fire Bomb and Storm Grenade. Aim the
   left launcher through the charge and release. D-pad left, up and right
   share the same action on Frame. On Touch use left Y.
@@ -98,12 +119,14 @@ Press **X** (right B on Touch) or point at **Close Map** and tap the trigger.
 Closing returns to the screen you opened it from. A gold diamond on the
 radar shows the bearing, and a marker in the world shows the remaining
 horizontal distance in metres. Placing a marker does not unlock sealed areas.
+The D-pad also moves the map cursor in 50 m steps from the centre of the
+survey. Use the right trigger to set the pin, A to clear it and X to go back.
 
 ## Pause a run
 
 Press **D-pad down** or **View**. The panel stays where you opened it while
 you look around. Point the right controller at a button and tap the trigger,
-or move the left stick and press **A**. Press **X** to go back. On the main
+or use the D-pad or left stick and press **A**. Press **X** to go back. On the main
 pause panel, X or the pause button resumes play.
 
 - **Resume** continues the fight, free roam or the open Build tab.
@@ -111,9 +134,9 @@ pause panel, X or the pause button resumes play.
   Press A to save or X to discard edits. Both return to the pause panel.
 - **Controls** shows the current bindings and traversal tips.
 - **Basin Map** opens the route planner and run journal.
-- **Restart Run** starts round one at Basin spawn with a fresh loadout and
-  100 credits. In free roam this button reads **Start Run**.
-- **End Run** returns to free roam. Press A in the basin to start again.
+- **Restart Run** starts a new run in the same mode. Solo advances to the
+  next crossroad. In free roam this button reads **Start Practice**.
+- **End Run** returns to the main menu.
 
 Restarting or ending an existing run requires a second selection. Choose
 **Cancel** to keep the run. Both actions keep your PCVR settings.
@@ -123,13 +146,14 @@ Restarting or ending an existing run requires a second selection. Choose
 Pause and choose **Options**, then flick the right stick sideways to switch between
 **Settings** and **Controls**. Move the left stick up or down to choose an
 action and left or right to change its binding. Center the stick between moves.
+The D-pad works the same way. Press **Up** on the first row to switch pages.
 Jump, sprint, next weapon, previous weapon, reload, slide and dodge can use X, either
 stick click, either grip, or right stick up or down. Choosing an occupied
 input swaps the two actions. Move sideways on **Reset bindings** to restore
 the defaults. Press A to save or X to cancel edits on both pages.
 
-The Steam Frame profile in the pinned host groups X, Y and B together by
-default. OVERSLOP requests the X-only binding. B and Y remain unassigned.
+OVERSLOP requests independent Frame D-pad directions and the X-only binding
+from the OpenXR host. B and Y remain unassigned.
 On Touch, left X opens the pause menu and right B takes the place of Frame X.
 
 ## Record the PCVR view
@@ -175,10 +199,9 @@ the moving attachment point.
 
 ## Weapons and reloads
 
-You start with Sidewinder. All eight weapons are available at base tier,
-including before you start a wave. Flick the right stick up to cycle in
-the order below or down to go back. Both directions wrap around and
-each weapon keeps its own rounds when you switch.
+Flick the right stick up to cycle in the order below or down to go back.
+Both directions skip unowned weapons and wrap around. Each weapon keeps
+its own rounds when you switch.
 
 | Weapon | Rounds | Attack |
 | --- | ---: | --- |
@@ -308,7 +331,13 @@ over the waterfall. The next frames cover a cast, swing and release.
 The district sequence visits the west, east and Hollow Court gates. It
 checks cable car motion over 1.25 seconds with the camera stationary and
 verifies that both eyes reproduce the original spawn view on return.
+The settings sequence checks the panel's displacement in both eyes during
+an 18 cm lean to the right.
 The range sequence compares two drones during and after their arrival.
+The solo sequence covers both title selections, the starting loadout, an
+Arc Comet purchase, a simulated defeat and a retry at a different crossroad.
+The menu uses the SVG from web/index.html. If that wordmark changes, run
+`bun --install=force vr/wordmark.mjs` to rebuild the bundled texture.
 The verification also checks fixed-world materials, a 1 mm motion over the
 pool, animated falls and both settings pages during a paused edit.
 Controller tests cover a jump tap between ticks, sprinting at 90 and

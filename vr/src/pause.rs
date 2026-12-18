@@ -10,6 +10,8 @@ pub enum Action {
     Navigate,
     Waypoint,
     Resume,
+    Play,
+    Roam,
     Restart,
     End,
 }
@@ -19,10 +21,12 @@ pub struct Pause {
     pub open: bool,
     pub board: Board,
     sheet: PauseSheet,
+    root: Page,
     wrist_arm: bool,
     roll_start: Option<(i64, i64)>,
     wrist_request: bool,
     from_wrist: bool,
+    map_cursor: Option<[f32; 2]>,
     space: Option<(u64, u32)>,
     menu_ready: bool,
     right_ready: bool,
@@ -32,6 +36,95 @@ pub struct Pause {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exact_game_core::math::{Quat, Vec3};
+
+    #[test]
+    fn title_uses_eye_height_and_heading_only() {
+        let mut pause = Pause::home();
+        let mut options = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        input.head.position = Vec3::new(0.4, 1.6, -0.2);
+        for pitch in [0.35, std::f32::consts::FRAC_PI_2] {
+            input.recenters += 1;
+            input.head.rotation = Quat::from_axis_angle(Vec3::Y, std::f32::consts::FRAC_PI_2)
+                * Quat::from_axis_angle(Vec3::X, pitch)
+                * Quat::from_axis_angle(Vec3::Z, if pitch < 1. { 0.4 } else { 0. });
+            pause.update(&input, true, 1, false, &mut options);
+            let [right, up, forward, centre] = pause.board.axes;
+            assert_eq!(up, [0., 1., 0., 0.]);
+            assert!((right[2] + 1.).abs() < 0.001);
+            assert!((forward[0] + 1.).abs() < 0.001);
+            assert!((centre[0] + 1.05).abs() < 0.001);
+            assert!((centre[1] - 1.6).abs() < 0.001);
+            assert!((centre[2] + 0.2).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn options_keeps_the_title_anchor_through_cancel_and_save() {
+        let mut pause = Pause::home();
+        let mut options = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        input.hands[1].active = true;
+        input.hands[1].tracked = true;
+        pause.update(&input, true, 1, false, &mut options);
+        let anchor = pause.board.axes;
+        for button in [Button::Secondary, Button::Primary] {
+            options.begin();
+            input.head.position.x += 0.22;
+            input.head.rotation = Quat::from_axis_angle(Vec3::Y, 0.6);
+            input.hands[1].buttons = 0;
+            pause.update(&input, true, 1, false, &mut options);
+            assert_eq!(pause.board.axes, anchor);
+            input.hands[1].buttons = button.bit();
+            pause.update(&input, true, 1, false, &mut options);
+            assert!(!options.open && pause.at_home());
+            assert_eq!(pause.board.axes, anchor);
+        }
+    }
+
+    #[test]
+    fn title_stick_opens_controls_and_options_and_never_resumes_a_run() {
+        let mut pause = Pause::home();
+        let mut options = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for h in &mut input.hands {
+            h.active = true;
+            h.tracked = true;
+        }
+        let mut tap = |pause: &mut Pause, options: &mut Menu, x, y, buttons| {
+            input.hands[0].stick.x = 0.;
+            input.hands[0].stick.y = 0.;
+            input.hands[1].buttons = 0;
+            pause.update(&input, true, 1, false, options);
+            input.hands[0].stick.x = x;
+            input.hands[0].stick.y = y;
+            input.hands[1].buttons = buttons;
+            pause.update(&input, true, 1, false, options)
+        };
+        let a = Button::Primary.bit();
+        let back = Button::Secondary.bit();
+        tap(&mut pause, &mut options, 0., -1., a);
+        assert_eq!(pause.sheet.page, Page::Guide);
+        tap(&mut pause, &mut options, 0., 0., back);
+        assert!(pause.at_home());
+        tap(&mut pause, &mut options, 1., 0., 0);
+        tap(&mut pause, &mut options, 0., -1., a);
+        assert!(options.open);
+        tap(&mut pause, &mut options, 0., 0., back);
+        assert!(!options.open && pause.at_home());
+        tap(&mut pause, &mut options, 0., 0., back);
+        assert!(pause.at_home());
+    }
     #[test]
     fn stick_navigation_saves_options_without_resuming_and_back_cancels_restart() {
         let mut pause = Pause::default();
@@ -82,6 +175,29 @@ mod tests {
 }
 
 impl Pause {
+    pub fn home() -> Self {
+        let mut menu = Self {
+            open: true,
+            root: Page::Home,
+            ..Self::default()
+        };
+        menu.page(Page::Home);
+        menu
+    }
+    pub fn at_home(&self) -> bool {
+        self.open && self.sheet.page == Page::Home
+    }
+    pub fn results(&mut self, elapsed: i64) {
+        if !self.open || self.sheet.page != Page::Results {
+            *self = Self {
+                open: true,
+                ..Self::default()
+            };
+            self.page(Page::Results);
+        } else {
+            self.sheet.reveal += elapsed as f32 * 60. / 1_000_000_000.;
+        }
+    }
     pub fn waypoint(&self) -> Option<[f32; 2]> {
         self.sheet.waypoint
     }
@@ -139,6 +255,7 @@ impl Pause {
     }
 
     fn page(&mut self, page: Page) {
+        self.map_cursor = None;
         self.sheet.page = page;
         self.sheet.row = 0;
         self.neutral = false;
@@ -183,6 +300,7 @@ impl Pause {
                 return Action::None;
             }
             self.open = true;
+            self.root = Page::Run;
             self.from_wrist = self.wrist_request && !menu;
             self.page(if self.from_wrist {
                 Page::Map
@@ -201,13 +319,24 @@ impl Pause {
             if options.open {
                 return Action::None;
             }
-            self.board.place(input);
+            // Re-arm the trigger without moving the parent page under the ray.
+            self.board.point(input, false);
             self.neutral = false;
             action = Action::Navigate;
         } else if opening {
             action = Action::Navigate;
+        } else if !self.sheet.ready() {
+            // Consume held controls during the results reveal.
+            self.board.point(input, r);
+            self.board.beam = None;
         } else if self.sheet.page == Page::Map {
             let (xy, click) = self.board.point(input, r);
+            if let Some(step) = super::controls::direction(input) {
+                self.map_cursor = Some(MapTarget::step(self.map_cursor, step));
+            } else if !self.board.using_pad() {
+                self.map_cursor = None;
+            }
+            let xy = self.map_cursor.or(xy);
             self.sheet.pointer = xy;
             let target = xy.and_then(MapTarget::at);
             if menu || (press && back) || (click && target == Some(MapTarget::Close)) {
@@ -233,8 +362,9 @@ impl Pause {
             if let Some(row) = hit.filter(|_| hit != previous) {
                 self.sheet.row = row;
             }
-            let confirm = matches!(self.sheet.page, Page::Restart | Page::End);
-            let sideways = confirm && left.stick.x.abs() > left.stick.y.abs();
+            let confirm = matches!(self.sheet.page, Page::Restart | Page::End | Page::Results);
+            let home = self.sheet.page == Page::Home;
+            let sideways = (confirm || home) && left.stick.x.abs() > left.stick.y.abs();
             let y = if sideways {
                 -left.stick.x
             } else {
@@ -244,7 +374,13 @@ impl Pause {
                 self.neutral = l;
             } else if self.neutral && y.abs() > 0.72 {
                 let count = self.sheet.labels().len();
-                self.sheet.row = if sideways {
+                self.sheet.row = if home {
+                    if sideways {
+                        self.sheet.row / 2 * 2 + usize::from(y < 0.)
+                    } else {
+                        self.sheet.row % 2 + 2 * usize::from(y < 0.)
+                    }
+                } else if sideways {
                     usize::from(y < 0.)
                 } else {
                     (self.sheet.row + if y < 0. { 1 } else { count - 1 }) % count
@@ -256,15 +392,23 @@ impl Pause {
                 self.sheet.row = row;
             }
             if menu || (press && back) {
-                if self.sheet.page == Page::Run {
-                    action = Action::Resume;
-                } else {
-                    self.page(Page::Run);
-                    action = Action::Navigate;
+                match self.sheet.page {
+                    Page::Run => action = Action::Resume,
+                    Page::Results => action = Action::End,
+                    Page::Home => {}
+                    _ => {
+                        self.page(self.root);
+                        action = Action::Navigate;
+                    }
                 }
-            } else if (press && a) || (click && hit.is_some()) {
+            } else if (press && a) || (click && (hit.is_some() || self.board.using_pad())) {
                 action = Action::Navigate;
                 match (self.sheet.page, self.sheet.row) {
+                    (Page::Home, 0) | (Page::Results, 0) => action = Action::Play,
+                    (Page::Home, 1) => action = Action::Roam,
+                    (Page::Home, 2) => self.page(Page::Guide),
+                    (Page::Home, 3) => options.begin(),
+                    (Page::Results, 1) => action = Action::End,
                     (Page::Run, 0) => action = Action::Resume,
                     (Page::Run, 1) => {
                         options.begin();
@@ -273,14 +417,22 @@ impl Pause {
                     (Page::Run, 3) => self.page(Page::Map),
                     (Page::Run, 4) if !started => action = Action::Restart,
                     (Page::Run, 4) => self.page(Page::Restart),
+                    (Page::Run, 5) if !started => action = Action::End,
                     (Page::Run, 5) => self.page(Page::End),
                     (Page::Restart, 1) => action = Action::Restart,
                     (Page::End, 1) => action = Action::End,
-                    _ => self.page(Page::Run),
+                    _ => self.page(self.root),
                 }
             }
         }
-        if matches!(action, Action::End | Action::Restart | Action::Resume) {
+        if action == Action::End {
+            *self = Self::home();
+            self.board.place(input);
+            self.board.pause = Some(self.sheet);
+        } else if matches!(
+            action,
+            Action::Play | Action::Roam | Action::Restart | Action::Resume
+        ) {
             if action != Action::Resume {
                 self.sheet.waypoint = None;
             }

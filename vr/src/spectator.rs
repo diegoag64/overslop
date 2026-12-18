@@ -148,7 +148,7 @@ impl Renderer {
             &combat,
             &shot.view,
             &shot.input,
-            paused,
+            shot.menu.open,
             &self.scene.shadows,
         );
         // A settings edit may fall between desktop frames.

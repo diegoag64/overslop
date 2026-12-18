@@ -227,9 +227,11 @@ impl Menu {
         } else if press && toggle {
             self.begin();
         } else if self.open {
+            let switch = right && self.page_ready && r.stick.x.abs() > 0.72;
             if !right || r.stick.x.abs() < 0.32 {
                 self.page_ready = right;
-            } else if self.page_ready && r.stick.x.abs() > 0.72 {
+            }
+            if switch || (left && self.row == 0 && l.down(Button::DpadUp) && self.neutral) {
                 self.page_ready = false;
                 self.controls = !self.controls;
                 self.row_bindings = self.bindings;
@@ -293,7 +295,16 @@ impl Menu {
             "CONTROLS",
             if self.controls { gold } else { white },
         );
-        canvas.text(674, 15, "R STICK  L/R", green);
+        canvas.text(
+            674,
+            15,
+            if self.frame && self.row == 0 {
+                "UP / R STICK"
+            } else {
+                "R STICK  L/R"
+            },
+            green,
+        );
         let rows: Vec<_> = if self.controls {
             ACTIONS.into_iter().chain(["Reset bindings"]).collect()
         } else {
@@ -370,7 +381,7 @@ impl Menu {
             43,
             687,
             if self.frame {
-                "L STICK   EDIT      A   SAVE      X   CANCEL"
+                "STICK/D-PAD   EDIT    A   SAVE    X   CANCEL"
             } else {
                 "L STICK   EDIT      A   SAVE      B   CANCEL"
             },

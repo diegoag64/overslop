@@ -10,6 +10,7 @@ pub const BYTES: usize = 16 + SLOTS * BOT_BYTES;
 pub struct Combat {
     pub transfer: Option<Motion>,
     pub started: bool,
+    pub solo: bool,
     hurt: u32,
     confirm: u32,
     pub arsenal: vr::Arsenal,
@@ -44,6 +45,14 @@ impl std::ops::DerefMut for Combat {
     }
 }
 impl Combat {
+    pub fn solo(seed: u32, entry: u32) -> Self {
+        Self {
+            started: true,
+            solo: true,
+            arsenal: vr::Arsenal::solo(seed, entry),
+            ..Self::default()
+        }
+    }
     pub fn running(&self) -> bool {
         self.started && self.health > 0
     }
@@ -285,7 +294,7 @@ impl Combat {
             0.
         } else if self.health == 0 {
             -1.
-        } else if self.horde.remaining() == 0 {
+        } else if self.wave != 0 && self.horde.remaining() == 0 {
             1.
         } else {
             0.

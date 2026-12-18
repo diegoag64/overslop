@@ -12,7 +12,7 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
     if kind==320. || kind==322. || kind==326. {
         let uv=q*vec2f(.5,-.5)+.5;
         var xy=at.xy+uv*at.zw;
-        if size.z==3. {xy.x-=uv.y*at.w*params.x;}
+        if size.z==3. || size.z==901. {xy.x-=uv.y*at.w*params.x;}
         else if params.x!=0. {xy=at.xy+at.zw*.5+rotate((uv-.5)*at.zw,params.x);}
         if size.z>=32. && size.z<128. {xy.x+=(.5-uv.y)*at.w*.119;}
         let panel=view.offhand;
@@ -226,6 +226,24 @@ fn radar(q:vec2f,destination:vec3f)->vec4f{
         return vec4f(color.rgb*color.rgb,color.a);
     }
     if kind==320. || kind==322. || kind==326. {
+        if round(p.color.y)==900. {
+            let d=.25*fwidth(p.uv);
+            let a=textureSampleLevel(wordmark,linear_sampler,p.uv+d,0.);
+            let b=textureSampleLevel(wordmark,linear_sampler,p.uv-d,0.);
+            let c=textureSampleLevel(wordmark,linear_sampler,p.uv+vec2f(d.x,-d.y),0.);
+            let e=textureSampleLevel(wordmark,linear_sampler,p.uv+vec2f(-d.x,d.y),0.);
+            let logo=(a+b+c+e)*.25;
+            return vec4f(logo.rgb*logo.rgb,logo.a);
+        }
+        if round(p.color.y)==901. {
+            let selected=unpack(t).r>.8;
+            let u=p.uv.y+.43*(p.uv.x-.5);
+            let base=select(vec3f(.091,.157,.236),vec3f(1.,.752,.113),selected);
+            let upper=select(vec3f(.129,.205,.303),vec3f(1.,.906,.392),selected);
+            let bottom=select(vec3f(.064,.096,.163),vec3f(.934,.58,.16),selected);
+            let rgb=select(select(upper,base,u>.39),bottom,u>.84);
+            return vec4f(rgb*rgb,1.);
+        }
         let paint=printLabel(Overlay(p.clip,p.uv,vec4f(t,p.color.x,round(p.color.y),0.)));
         return vec4f(paint.rgb*paint.rgb,paint.a);
     }

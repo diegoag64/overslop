@@ -25,14 +25,21 @@ struct Basin {
     player: player::Player,
     first: bool,
     pause: pause::Pause,
+    dpad: controls::Dpad,
     menu: settings::Menu,
     previous: Option<i64>,
     scene_time: i64,
     inspection_time: f32,
+    next_entry: u32,
     last_view: Option<(player::View, f32)>,
 }
 impl Basin {
     fn new() -> Result<Self> {
+        let mut basin = Self::free_roam()?;
+        basin.pause = pause::Pause::home();
+        Ok(basin)
+    }
+    fn free_roam() -> Result<Self> {
         let player = player::Player::default();
         let shaders = exact_gpu_manifest::decode_vulkan_manifest(BUNDLE)?;
         Ok(Self {
@@ -41,6 +48,7 @@ impl Basin {
             player,
             first: true,
             pause: Default::default(),
+            dpad: Default::default(),
             menu: settings::Menu::load(
                 std::env::args().nth(1).as_deref() == Some("--pcvr"),
                 if cfg!(test) {
@@ -52,11 +60,26 @@ impl Basin {
             previous: None,
             scene_time: 0,
             inspection_time: 0.,
+            next_entry: 0,
             last_view: None,
         })
     }
     fn frames(&mut self, pair: &StereoFrame, readback: bool) -> Result<[Frame; 2]> {
+        let now = pair.time.as_nanos();
+        let previous = self.previous.replace(now).unwrap_or(now);
+        let elapsed = now.saturating_sub(previous).clamp(0, 100_000_000);
+        if self.player.combat.solo && self.player.combat.health == 0 {
+            self.pause
+                .results(if pair.focused && pair.input.head_tracked {
+                    elapsed
+                } else {
+                    0
+                });
+        }
         let was_open = self.pause.open;
+        let input = self
+            .dpad
+            .route(pair, was_open || self.player.combat.choosing);
         let old_levels = self.menu.levels;
         self.pause.wrist(
             pair,
@@ -65,24 +88,42 @@ impl Basin {
                 && (!self.player.combat.started || self.player.combat.health > 0),
         );
         let action = self.pause.update(
-            &pair.input,
+            &input,
             pair.focused,
             pair.focus_epoch,
             self.player.combat.started,
             &mut self.menu,
         );
-        if matches!(action, pause::Action::Restart | pause::Action::End) {
+        if matches!(
+            action,
+            pause::Action::Play | pause::Action::Roam | pause::Action::Restart | pause::Action::End
+        ) {
+            let old = &self.player.combat;
+            let solo =
+                action == pause::Action::Play || (action == pause::Action::Restart && old.solo);
+            let entry = self.next_entry;
+            let seed = if old.solo {
+                old.seed.wrapping_add(1)
+            } else {
+                1 ^ entry.rotate_left(13)
+            };
             self.player = Default::default();
             self.scene_time = 0;
-            if action == pause::Action::Restart {
+            if solo {
+                self.player.combat = combat::Combat::solo(seed, entry);
+                self.player.body = self.player.combat.body;
+                self.next_entry = entry.wrapping_add(3);
+            } else if action == pause::Action::Restart {
                 self.player.combat.start(&self.player.body);
             }
         }
         self.player.controls.bindings = self.menu.bindings;
-        let now = pair.time.as_nanos();
-        let previous = self.previous.replace(now).unwrap_or(now);
-        if !self.player.combat.choosing && !was_open && !self.pause.open && pair.focused {
-            self.scene_time += now.saturating_sub(previous).clamp(0, 100_000_000);
+        if pair.focused
+            && !self.menu.open
+            && (self.pause.at_home()
+                || (!self.player.combat.choosing && !was_open && !self.pause.open))
+        {
+            self.scene_time += elapsed;
         }
         let tm = if readback {
             self.inspection_time
@@ -93,7 +134,7 @@ impl Basin {
         let head = [p.right(), p.up(), p.forward(), p.position].map(|v| [v.x, v.y, v.z, 0.]);
         let mut view = if was_open || self.pause.open {
             let mut view = self.player.paused(&pair.input, pair.focus_epoch, now);
-            if self.pause.open && !self.menu.open {
+            if self.pause.open {
                 let mut board = self.pause.board;
                 if let Some(sheet) = &mut board.pause {
                     let aim = pair.input.head.forward();
@@ -109,7 +150,7 @@ impl Basin {
             }
             if action != pause::Action::None {
                 self.player.feedback.play(
-                    if action == pause::Action::Restart {
+                    if matches!(action, pause::Action::Restart | pause::Action::Play) {
                         "deploy"
                     } else {
                         "sleeve"
@@ -123,7 +164,7 @@ impl Basin {
             view
         } else {
             self.player
-                .update(&pair.input, pair.focused, pair.focus_epoch, now)
+                .update(&input, pair.focused, pair.focus_epoch, now)
         };
         view.waypoint = self.pause.waypoint();
         if self.menu.open
@@ -158,7 +199,7 @@ impl Basin {
             &combat,
             &view,
             &pair.input,
-            self.pause.open || self.player.combat.choosing,
+            self.menu.open,
             &self.scene.shadows,
         );
         let frames = std::array::from_fn(|i| {
@@ -187,17 +228,24 @@ impl Basin {
 }
 
 fn main() -> Result<()> {
-    let mut basin = Basin::new()?;
     match std::env::args().nth(1).as_deref() {
-        Some("--inspect") => inspect::run(&mut basin),
-        Some("--bench") => inspect::bench(&mut basin),
+        Some("--inspect") => inspect::run(&mut Basin::free_roam()?),
+        Some("--bench") => inspect::bench(&mut Basin::free_roam()?),
         Some("--pcvr") => {
+            let mut basin = Basin::new()?;
+            // Choose the first crossroad at host startup as on desktop. Retries
+            // use the game's deterministic stride through the eight entries.
+            let micros = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_micros();
+            basin.next_entry = (micros ^ (micros >> 16)) as u32;
             let loader = std::env::current_exe()?.with_file_name("openxr_loader.dll");
             // SAFETY: run.mjs stages the checksum-verified Khronos loader next to this binary.
             let mut headset =
                 unsafe { host::windows::open(&loader, "OVERSLOP VR", Default::default(), false) }?;
             // The generic Frame profile combines X, Y and B into Secondary.
             headset.use_frame_x_for_secondary();
+            headset.use_frame_dpad();
             let profiles = headset.frame_controllers();
             headset.register_manifest(BUNDLE)?;
             let output = audio::Output::open();

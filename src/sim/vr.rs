@@ -27,6 +27,9 @@ pub struct Trace {
 }
 
 impl Arsenal {
+    pub fn solo(seed: u32, entry: u32) -> Self {
+        Self(Box::new(State::run(seed, entry)))
+    }
     pub fn state(&self) -> &State {
         &self.0
     }
@@ -59,8 +62,8 @@ impl Arsenal {
         };
         s.shop_input(Pad::unpack(pad));
     }
-    pub fn overlay(&self) -> Vec<[f32; 8]> {
-        crate::hud::vr_overlay(&self.0)
+    pub fn overlay(&self, dpad: bool) -> Vec<[f32; 8]> {
+        crate::hud::vr_overlay(&self.0, dpad)
     }
 
     // Keep head and controller tracking live through a Court transfer. Never
@@ -139,11 +142,22 @@ impl Arsenal {
         self.0.flash = NEVER;
     }
     pub fn select(&mut self, id: usize) -> bool {
-        if self.reload() != 0 || id == self.id() || id >= STOCK.len() {
+        if self.reload() != 0
+            || id == self.id()
+            || id >= STOCK.len()
+            || self.0.inventory & (1 << id) == 0
+        {
             return false;
         }
         self.0.equip(id);
         true
+    }
+    pub fn cycle(&mut self, forward: bool) -> bool {
+        // Keep the VR order in Free Roam. Filter it by purchases during a run.
+        const ORDER: [usize; 8] = [4, 1, 2, 3, 5, 6, 7, 0];
+        let index = ORDER.iter().position(|&id| id == self.id()).unwrap();
+        let stride = if forward { 1 } else { ORDER.len() - 1 };
+        (1..ORDER.len()).any(|i| self.select(ORDER[(index + stride * i) % ORDER.len()]))
     }
     pub fn tick(&mut self, fire: bool, reload: bool) -> bool {
         let s = &mut self.0;

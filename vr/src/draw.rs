@@ -312,9 +312,18 @@ fn setup(
         [256, 128],
         vec![include_bytes!("../../assets/reef.rgba").to_vec()],
     );
+    let logo = include_bytes!("../assets/wordmark.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(logo))
+        .read_info()
+        .expect("fix: regenerate the wordmark with bun --install=force vr/wordmark.mjs");
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader
+        .next_frame(&mut pixels)
+        .expect("fix: check vr/assets/wordmark.png");
+    let wordmark = ([info.width, info.height], vec![pixels]);
     for (i, ([w, hgt], mips)) in maps
         .iter()
-        .chain([&font, &panel, &store, &arsenal, &fossil])
+        .chain([&font, &panel, &store, &arsenal, &fossil, &wordmark])
         .enumerate()
     {
         let id = i as u32 + 8;
@@ -375,12 +384,12 @@ fn setup(
         },
     ));
     layout.push(BindingLayout {
-        binding: 13,
+        binding: 14,
         visibility: Stages::Fragment,
         kind: BindingKind::Sampler,
     });
     bindings.push(Binding {
-        binding: 13,
+        binding: 14,
         resource: BindingResource::Sampler(h(0)),
     });
     commands.extend([
@@ -587,7 +596,7 @@ pub fn frame(
     );
     bytes.extend_from_slice(combat.1);
     // Spare components of the head basis carry the actual eye for stereo
-    // reflections. Keep the panel centred on the head, shared by both eyes.
+    // reflections, independently of the fixed menu board.
     let eye_pose = camera.frustum_parts().0.translation;
     head[0][3] = eye_pose.x;
     head[1][3] = eye_pose.y;
@@ -613,7 +622,7 @@ pub fn frame(
         let [x, y, z] = std::array::from_fn(|i| hook.end[i] - hook.start[i]);
         offhand[1][3] = -hook.extension.powi(2) * x.hypot(y).hypot(z);
     }
-    // The launcher is stowed in Build, so the panel can use its tracking transform.
+    // All menus stow the launcher and use its transform for the board.
     if let Some(board) = view.board {
         offhand = board.axes;
     }
@@ -661,7 +670,7 @@ pub fn frame(
     });
     commands.push(BeginRenderPass(PassDesc {
         pass: eye,
-        reads: (8..=19).map(h).collect(),
+        reads: (8..=20).map(h).collect(),
         colors: vec![ColorAttachment {
             view: h(if msaa { color + 2 } else { color }),
             resolve: msaa.then(|| h(color)),
