@@ -27,6 +27,7 @@ run(["cargo", "run", "--locked", "-p", "basin-bake", "--", shader]);
 process.env.BASIN_SHADER = shader;
 process.env.EXACT_VULKAN_MANIFEST_SHA256 = new Bun.CryptoHasher("sha256")
   .update(await Bun.file(shader).arrayBuffer()).digest("hex");
+if (mode === "inspect") run(["cargo", "test", "--locked"]);
 run(["cargo", "build", "--locked"]);
 const exe = join(meta.target_directory, "debug", "overslop-vr.exe");
 if (mode !== "inspect") {

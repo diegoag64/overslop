@@ -1,6 +1,7 @@
 mod draw;
 mod inspect;
 mod layout;
+mod player;
 use exact_gpu_device::*;
 use host::StereoFrame;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -9,38 +10,36 @@ const BUNDLE: &[u8] = include_bytes!(env!("BASIN_SHADER"));
 struct Basin {
     scene: draw::Scene,
     key: ShaderKey,
-    spawn: [f32; 3],
-    anchor: Option<(u32, [f32; 3])>,
+    player: player::Player,
     first: bool,
 }
 impl Basin {
     fn new() -> Result<Self> {
-        let body = rogue_shooter_exact::motion::Motion::default();
+        let player = player::Player::default();
+        let body = player.body;
         let spawn = [body.x, body.y, body.eye()];
         let shaders = exact_gpu_manifest::decode_vulkan_manifest(BUNDLE)?;
         Ok(Self {
             scene: draw::Scene::new(spawn),
             key: shaders[0].reflection.key,
-            spawn,
-            anchor: None,
+            player,
             first: true,
         })
     }
     fn frames(&mut self, pair: &StereoFrame, readback: bool) -> Result<[Frame; 2]> {
-        let input = &pair.input;
-        if input.head_tracked && self.anchor.map(|a| a.0) != Some(input.recenters) {
-            let p = input.head.position;
-            let [x, y, z] = self.spawn;
-            self.anchor = Some((input.recenters, [x - p.x, y + p.z, z - p.y]));
-        }
-        let origin = self.anchor.map_or(self.spawn, |a| a.1);
+        let view = self.player.update(
+            &pair.input,
+            pair.focused,
+            pair.focus_epoch,
+            pair.time.as_nanos(),
+        );
         let cameras = pair.cameras(0.045)?;
         let frames = std::array::from_fn(|i| {
             draw::frame(
                 &self.scene,
                 self.key,
                 cameras[i],
-                origin,
+                &view,
                 self.first,
                 readback,
                 i as u32,

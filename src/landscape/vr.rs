@@ -1,6 +1,22 @@
 //! Static basin geometry shared with the independent Windows stereo client.
 use super::*;
 
+/// Walking radius covered by the static VR scene, in metres.
+pub const RANGE: f32 = 35.;
+
+/// Sidewinder and Arc Comet in their authored +Y-forward rest pose.
+pub fn weapons() -> impl Iterator<Item = Mesh> {
+    [3, 0].into_iter().map(|index| {
+        let model = archive::loadouts().nth(index).unwrap();
+        let (vertices, indices) = model_data(&model.points(), &model.faces(), index, true);
+        Mesh {
+            vertices,
+            indices,
+            instances: vec![[0., 0., 0., 0., 1., 1., 1., -2., 0., 0., 0.]],
+        }
+    })
+}
+
 /// Packed position, signed normal, RGB paint and hull (track distance on terrain).
 /// Each instance carries translation/yaw, scale/model and terrain grade.
 pub struct Mesh {
@@ -29,9 +45,9 @@ pub fn basin(eye: [f32; 3]) -> impl Iterator<Item = Mesh> {
     let mut groups = vec![Vec::new(); archive::field().count()];
     for d in scenery() {
         let (id, [x, y, z], [w, l, h], yaw) = d.item.placement();
-        // Keep a margin for physical head movement around the fixed viewpoint.
+        // Cover the walking range plus physical head movement.
         let distance = (x - eye[0]).hypot(y - eye[1]).hypot(z - eye[2]);
-        if distance > d.distance + d.radius + 3. {
+        if distance > d.distance + d.radius + RANGE + 3. {
             continue;
         }
         // Cables and projected decals need their own procedural shaders.

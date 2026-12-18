@@ -3,6 +3,31 @@ use super::layout;
 use exact_gpu_device::*;
 use Command::*;
 
+// A depth-tested pulse along the bore. The shader places it at the active muzzle.
+fn tracer() -> rogue_shooter_exact::vr::Mesh {
+    let mut vertices = Vec::new();
+    for y in [0f32, 24.] {
+        for (x, z) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+            vertices.extend(
+                [x * 0.004, y, z * 0.004]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes),
+            );
+            vertices.extend([0, 0, 127, 0, 255, 220, 72, 0, 0, 0, 0, 0]);
+        }
+    }
+    let mut indices = Vec::new();
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        indices.extend([i, j, j + 4, i, j + 4, i + 4]);
+    }
+    rogue_shooter_exact::vr::Mesh {
+        vertices,
+        indices,
+        instances: vec![[0., 0., 0., 0., 1., 1., 1., -3., 0., 0., 0.]],
+    }
+}
+
 #[derive(Default)]
 pub struct Scene {
     data: [Vec<u8>; 3],
@@ -12,7 +37,10 @@ impl Scene {
     pub fn new(eye: [f32; 3]) -> Self {
         let mut scene = Self::default();
         let [vertices, indices, instances] = &mut scene.data;
-        for mesh in rogue_shooter_exact::vr::basin(eye) {
+        for mesh in rogue_shooter_exact::vr::basin(eye)
+            .chain(rogue_shooter_exact::vr::weapons())
+            .chain([tracer()])
+        {
             let base = (vertices.len() / 24) as u32;
             let start = (indices.len() / 4) as u32;
             let first = (instances.len() / 44) as u32;
@@ -125,12 +153,12 @@ pub fn frame(
     scene: &Scene,
     key: ShaderKey,
     camera: host::EyeCamera,
-    origin: [f32; 3],
+    view: &super::player::View,
     first: bool,
     readback: bool,
     eye: u32,
 ) -> Frame {
-    let length = 80;
+    let length = 144;
     let color = eye * 3;
     let depth = color + 1;
     let [width, height] = camera.size();
@@ -192,8 +220,8 @@ pub fn frame(
         camera
             .matrix()
             .iter()
-            .chain(&origin)
-            .chain([&0.])
+            .chain(&view.origin)
+            .chain(view.gun.iter().flatten())
             .flat_map(|n| n.to_le_bytes()),
     );
     commands.push(WriteBuffer {
@@ -224,7 +252,12 @@ pub fn frame(
         SetVertexBuffer(0, h(0), 0, vertices.len() as u64),
         SetIndexBuffer(h(2), IndexFormat::Uint32, 0, indices.len() as u64),
     ]);
-    for (indices, instances) in &scene.draws {
+    let weapons = scene.draws.len() - 3;
+    for (i, (indices, instances)) in scene.draws.iter().enumerate() {
+        if i >= weapons && !(view.weapon == Some(i - weapons) || (i == weapons + 2 && view.firing))
+        {
+            continue;
+        }
         let count = instances.end - instances.start;
         commands.push(SetVertexBuffer(
             1,

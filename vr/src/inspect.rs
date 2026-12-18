@@ -36,7 +36,28 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     };
     pair.input.head_tracked = true;
     let mut previous: Option<[Vec<u8>; 2]> = None;
-    for label in ["basin", "lean"] {
+    for (step, label) in ["basin", "lean", "sidewinder", "fire", "comet", "lost"]
+        .into_iter()
+        .enumerate()
+    {
+        pair.time = xr::Time::from_nanos(step as i64 * 16_666_667);
+        pair.submissions = [
+            SubmissionId(step as u64 * 2 + 1),
+            SubmissionId(step as u64 * 2 + 2),
+        ];
+        if step >= 2 {
+            let right = &mut pair.input.hands[1];
+            right.active = true;
+            right.tracked = step != 5;
+            right.grip.position.x = 0.30;
+            right.grip.position.y = -0.24;
+            right.grip.position.z = -0.43;
+            right.buttons = match step {
+                3 => host::input::XrButton::Trigger.bit(),
+                4 => host::input::XrButton::Secondary.bit(),
+                _ => 0,
+            };
+        }
         let frames = basin.frames(&pair, true)?;
         for (id, frame) in pair.submissions.into_iter().zip(&frames) {
             gpu.submit(id, frame);
@@ -67,15 +88,23 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         check(&images[0], &images[1], 2..=10)?;
         if let Some(last) = previous.take() {
             for (a, b) in last.iter().zip(&images) {
-                check(a, b, 6..=22)?;
+                if step == 1 {
+                    check(a, b, 6..=22)?;
+                } else if a == b {
+                    return Err(format!(
+                        "no change at {label}; fix: check right controller tracking and actions"
+                    )
+                    .into());
+                }
             }
         }
         previous = Some(images);
-        pair.input.head.position.x += 0.15;
-        for view in &mut pair.views {
-            view.pose.position.x += 0.15;
+        if step == 0 {
+            pair.input.head.position.x += 0.15;
+            for view in &mut pair.views {
+                view.pose.position.x += 0.15;
+            }
         }
-        pair.submissions = [SubmissionId(3), SubmissionId(4)];
     }
     let messages = gpu.close_with_validation_messages()?;
     if !messages.is_empty() {

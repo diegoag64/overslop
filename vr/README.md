@@ -4,10 +4,21 @@ This Windows x64 preview puts you at the runner's spawn in the basin. Look aroun
 and lean to inspect the waterfall, waterwheel and storefront. The first tracked
 head position sets the origin. A runtime recenter sets it again. Exit through SteamVR.
 
-The scene is static. It uses the game's terrain, path survey, Blender meshes and
-placements with a simplified stereo shader. Lighting, water, foliage and decals
-differ from the desktop game. Controller movement, combat, simulation and audio
-are still pending. The scene loads scenery around spawn once.
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Left stick | Walk relative to head direction, up to 2.52 m/s on level ground |
+| Right stick left or right | Turn 30 degrees, then center the stick before turning again |
+| Right controller | Position the grip and aim the barrel |
+| Right trigger | Fire a short visible tracer, one per press |
+| Right secondary button (B on Frame) | Swap Sidewinder and Arc Comet |
+
+Center the sticks and release the buttons after returning from the dashboard.
+Walking uses the game's 60 Hz movement and collision code within 35 metres
+of spawn. The scenery loads once. Lighting, water, foliage and decals use
+simplified shaders. The tracer is visual only. Enemies, damage, ammunition,
+audio and haptics are pending.
 
 ## Run from the repository root
 
@@ -42,11 +53,15 @@ The Windows Vulkan check renders two 960 x 960 views with 64 mm between eyes.
 It moves the head 15 cm to the right and renders again with the same GPU
 resources. The fence edge must move left in both comparisons. Inspect
 `vr/target/debug/{basin,lean}-{0,1}.png` for the latest results.
+The same run checks both guns, a trigger press and tracking loss. Input
+tests compare 90 and 120 Hz walking, snap turns and focus recovery.
 
 | Synthetic pose | Left eye | Right eye |
 | --- | --- | --- |
 | Spawn | ![Left eye at spawn](proof/basin-0.png) | ![Right eye at spawn](proof/basin-1.png) |
 | Lean right | ![Left eye after leaning](proof/lean-0.png) | ![Right eye after leaning](proof/lean-1.png) |
+| Sidewinder firing | ![Left muzzle](proof/fire-0.png) | ![Right muzzle](proof/fire-1.png) |
+| Arc Comet | ![Left rifle](proof/comet-0.png) | ![Right rifle](proof/comet-1.png) |
 
 These are offscreen Vulkan captures. Steam Frame tracking, optical comfort
 and sustained performance still need a live playtest.

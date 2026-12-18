@@ -1,4 +1,4 @@
-struct View { clip: mat4x4f, eye: vec4f }
+struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f }
 @group(0) @binding(0) var<uniform> view: View;
 struct Paint {
     @builtin(position) clip: vec4f,
@@ -9,6 +9,18 @@ struct Paint {
 @vertex fn vs(@location(0) point: vec3f, @location(1) face: u32, @location(2) paint: u32,
               @location(3) at: vec4f, @location(4) size: vec4f, @location(5) params: vec3f,
               @location(6) hull: u32) -> Paint {
+    if size.w < -1.5 {
+        // Arsenal models are authored in centimetres around the barrel.
+        let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
+        let pulse=size.w < -2.5;
+        let muzzle=select(vec3f(0.,.17,.007),vec3f(0.,.44,.004),view.gun[3].w>.5);
+        let offset=select(point*.01,point+muzzle,pulse)+vec3f(0.,.01,.095);
+        let pos=view.gun[3].xyz+axes*offset;
+        let normal=axes*unpack4x8snorm(face).xyz;
+        let light=.59+.56*max(dot(normal,vec3f(-.48,.8,.36)),0.);
+        let rgb=unpack4x8unorm(paint).xyz;
+        return Paint(view.clip*vec4f(pos,1.),select(rgb*rgb*light,rgb,pulse),pos,vec3f(200.,0.,0.));
+    }
     let grade=params.xy;
     let c=cos(at.w); let s=sin(at.w);
     let turn=mat2x2f(c,-s,s,c);
@@ -23,7 +35,9 @@ struct Paint {
     let rgb=unpack4x8unorm(paint).xyz;
     let local=world-view.eye.xyz;
     // Z-up, +Y forward in the basin. OpenXR uses Y-up, -Z forward.
-    let clip=view.clip*vec4f(local.x,local.z,-local.y,1.);
+    let cy=cos(view.eye.w); let sy=sin(view.eye.w);
+    let horizontal=mat2x2f(cy,sy,-sy,cy)*local.xy;
+    let clip=view.clip*vec4f(horizontal.x,local.z,-horizontal.y,1.);
     let trail=select(0.,bitcast<f32>(hull),size.w<0.);
     return Paint(clip,rgb*rgb*light,local,vec3f(size.w,params.z,trail));
 }
