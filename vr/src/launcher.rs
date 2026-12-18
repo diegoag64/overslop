@@ -1,0 +1,180 @@
+//! Left controller winch. Build once in millimetres, +Y along the cast.
+use rogue_shooter_exact::vr::Mesh;
+use std::f32::consts::TAU;
+
+pub const PORT: [f32; 2] = [55., 27.];
+const INK: u32 = 0x192039;
+const STEEL: u32 = 0x435272;
+const BLUE: u32 = 0x247093;
+const BRASS: u32 = 0xffac26;
+const IVORY: u32 = 0xffedbd;
+const LIGHT: u32 = 0x45faff;
+const REEL: u8 = 1;
+const LAMP: u8 = 2;
+
+struct Builder(Mesh);
+
+impl Builder {
+    fn vertex(&mut self, p: [f32; 3], face: [f32; 3], edge: [f32; 3], color: u32, part: u8) -> u32 {
+        let v = &mut self.0.vertices;
+        let index = (v.len() / 24) as u32;
+        let packed = |normal: [f32; 3]| normal.map(|x| (x * 127.).round() as i8 as u8);
+        v.extend(p.into_iter().flat_map(f32::to_le_bytes));
+        v.extend(packed(face));
+        v.push(0);
+        v.extend(&color.to_be_bytes()[1..]);
+        v.push(part);
+        v.extend(packed(edge));
+        v.push(0);
+        index
+    }
+
+    // Extrude a faceted section along the axle (X) or the barrel (Y).
+    // Radii follow the other two axes in cyclic order. Separate cap normals
+    // keep the paint faceted while the outline expands across seams.
+    fn prism(
+        &mut self,
+        axis: usize,
+        center: [f32; 3],
+        radii: [f32; 3],
+        sides: u32,
+        color: u32,
+        part: u8,
+    ) {
+        let radial = |i: f32| {
+            let (s, c) = (TAU * i / sides as f32).sin_cos();
+            let mut n = [0.; 3];
+            n[(axis + 1) % 3] = c;
+            n[(axis + 2) % 3] = s;
+            n
+        };
+        let point = |n: [f32; 3]| std::array::from_fn(|i| center[i] + radii[i] * n[i]);
+        for i in 0..sides {
+            let mid = radial(i as f32);
+            let mut face: [f32; 3] = std::array::from_fn(|j| mid[j] / radii[j]);
+            let len = face[0].hypot(face[1]).hypot(face[2]);
+            face = face.map(|v| v / len);
+            let mut row = [0; 4];
+            for (k, angle) in [-0.5, 0.5].into_iter().enumerate() {
+                for (j, sign) in [-1., 1.].into_iter().enumerate() {
+                    let mut n = radial(i as f32 + angle);
+                    n[axis] = sign;
+                    row[2 * k + j] = self.vertex(point(n), face, n.map(|v| v * 0.707), color, part);
+                }
+            }
+            let [a, b, c, d] = row;
+            self.0.indices.extend([a, c, d, a, d, b]);
+        }
+        for sign in [-1., 1.] {
+            let mut normal = [0.; 3];
+            normal[axis] = sign;
+            let start = (self.0.vertices.len() / 24) as u32;
+            for i in 0..sides {
+                let mut n = radial(sign * (i as f32 + 0.5));
+                n[axis] = sign;
+                self.vertex(point(n), normal, n.map(|v| v * 0.707), color, part);
+            }
+            for i in 2..sides {
+                self.0.indices.extend([start, start + i - 1, start + i]);
+            }
+        }
+    }
+}
+
+pub fn mesh() -> Mesh {
+    let mut b = Builder(Mesh {
+        vertices: vec![],
+        indices: vec![],
+        instances: vec![[0., 0., 0., 0., 1., 1., 1., -10., 0., 0., 0.]],
+    });
+    let [tip, z] = PORT;
+    // Enamel receiver, brass muzzle collar and recessed guide.
+    for (y, len, r, color) in [
+        (-5., 33., 22., INK),
+        (2., 21., 24., BLUE),
+        (19., 3., 25., IVORY),
+        (29., 6., 20., STEEL),
+        (36., 3., 21., LIGHT),
+        (44., 6., 23., BRASS),
+        (51., 2., 19., INK),
+        (tip - 1., 1., 12., LIGHT),
+        (tip - 0.5, 0.6, 8., INK),
+    ] {
+        b.prism(
+            1,
+            [0., y, z],
+            [r, len, r],
+            8,
+            color,
+            if color == LIGHT { LAMP } else { 0 },
+        );
+    }
+    // Striped guide rails and a recessed light along the top of the receiver.
+    b.prism(1, [0., 1., 49.], [9., 20., 3.], 8, INK, 0);
+    b.prism(1, [0., 2., 52.], [3., 14., 1.5], 6, LIGHT, LAMP);
+    for side in [-1., 1.] {
+        b.prism(1, [side * 24., 19., 33.], [6., 26., 9.], 8, INK, 0);
+        b.prism(1, [side * 24., 21., 36.], [5., 21., 8.], 8, BRASS, 0);
+        b.prism(1, [side * 24., 30., 36.], [5.5, 3., 9.], 8, IVORY, 0);
+    }
+    // Exposed drum. Rotation is local to the axle, independent
+    // of the weapon's recoil and reload bones.
+    b.prism(0, [0., -32., -10.], [37., 33., 33.], 20, INK, REEL);
+    for i in -4..=4 {
+        let color = if i == 0 {
+            LIGHT
+        } else if i % 2 == 0 {
+            BLUE
+        } else {
+            STEEL
+        };
+        b.prism(
+            0,
+            [i as f32 * 6., -32., -10.],
+            [2.6, 34.5, 34.5],
+            20,
+            color,
+            REEL,
+        );
+    }
+    for side in [-1., 1.] {
+        b.prism(1, [side * 26., -8., 7.], [9., 32., 24.], 8, INK, 0);
+        b.prism(1, [side * 26., 3., 8.], [10., 17., 21.], 8, BRASS, 0);
+        for (x, half, r, color) in [
+            (32., 4., 42., INK),
+            (35., 3., 39., BRASS),
+            (38., 2., 33., INK),
+            (40., 1., 29., BLUE),
+            (41., 1., 19., LIGHT),
+            (43., 2., 15., INK),
+            (45., 2., 10., IVORY),
+        ] {
+            b.prism(
+                0,
+                [side * x, -32., -10.],
+                [half, r, r],
+                if color == IVORY { 6 } else { 16 },
+                color,
+                REEL,
+            );
+        }
+        for i in 0..5 {
+            let (s, c) = (TAU * i as f32 / 5.).sin_cos();
+            b.prism(
+                0,
+                [side * 42., -32. + c * 24., -10. + s * 24.],
+                [1.5, 3.2, 3.2],
+                6,
+                IVORY,
+                REEL,
+            );
+        }
+    }
+    // Raised rear sight and illuminated winding gauge facing the player.
+    b.prism(1, [0., -25., z], [24., 17., 21.], 8, BRASS, 0);
+    b.prism(1, [0., -44., z], [20., 3., 17.], 8, INK, 0);
+    for i in -1..=1 {
+        b.prism(1, [i as f32 * 8., -48., z], [3.6, 2., 8.], 4, LIGHT, LAMP);
+    }
+    b.0
+}

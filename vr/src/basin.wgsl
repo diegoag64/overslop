@@ -54,6 +54,22 @@ struct Paint {
         clip.z=clip.w*.99;
         return Paint(clip,vec3f(0.),point,vec2f(-6.,0.),point,point.xz*vec2f(.5,-.5)+.5,point);
     }
+    if size.w == -10. {
+        let axes=mat3x3f(view.offhand[0].xyz,view.offhand[1].xyz,view.offhand[2].xyz);
+        let part=paint>>24u;
+        var p=point;
+        var n=unpack4x8snorm(face).xyz;
+        if ink {p+=edge*1.1;}
+        if part==1u {
+            let hub=vec2f(-32.,-10.);
+            let turn=view.offhand[1].w;
+            p=vec3f(p.x,hub+rotate(p.yz-hub,turn));
+            n=vec3f(n.x,rotate(n.yz,turn));
+        }
+        let pos=view.offhand[3].xyz+axes*(p*.001);
+        let surface=vec2f(select(199.,-9.,ink),f32(part));
+        return Paint(view.clip*vec4f(pos,1.),unpack4x8unorm(paint).xyz,view.eye.xyz+toWorld(pos),surface,toWorld(axes*n),vec2f(0.),point*.001);
+    }
     if size.w < -1.5 {
         // Arsenal models are authored in centimetres around the barrel.
         let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
@@ -147,6 +163,24 @@ struct Paint {
     var local=point;
     var grade=params.xy;
     var border=edge;
+    // The grapple survey uses these same pivots and the 60 Hz simulation
+    // angle, including during pause. Do not apply the angle as a slope.
+    if size.w==27. || size.w==74. {
+        grade=vec2f(0.);
+        if size.w==74. || joint==3u {
+            let hub=vec2f(0.,select(21.72,-8.52,size.w==74.));
+            vertex=vec3f(vertex.x,rotate(vertex.yz-hub,params.x)+hub);
+            faceNormal=vec3f(faceNormal.x,rotate(faceNormal.yz,params.x));
+        }
+    }else if size.w==161. {
+        // Two suspension leads with different sag, as in grips::Mesh::drape.
+        grade=vec2f(0.);
+        let f=vertex.x;
+        let sag=params.y*select(1.,1.17,joint==1u);
+        vertex.x=f-.5;
+        vertex.z+=vertex.x*params.x-4.*f*(1.-f)*sag;
+        faceNormal.x-=faceNormal.z*(params.x+8.*sag*vertex.x);
+    }
     if size.w==89.{
         grade=vec2f(0.);
         // The CPU supplies the actual tangent and roll of this bird.
@@ -387,6 +421,10 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
             }
             rgb+=edge*botState.z*vec3f(.66,.09,.025);
             rgb=mix(rgb,vec3f(1.),botState.y);
+        }
+        if model==199. && p.surface.y==2. {
+            let status=view.offhand[0].w;
+            rgb=select(vec3f(.17,.97,1.),vec3f(1.,.76,.12),status>1.5)*select(.48,1.,status>.5);
         }
         if model==200. {
             let flash=view.gun[0].w;

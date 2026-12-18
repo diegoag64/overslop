@@ -36,7 +36,7 @@ pub fn maps() -> [Map; 7] {
     ]
 }
 
-pub const DYNAMIC: [usize; 14] = [24, 42, 43, 44, 45, 46, 47, SWIFT, 90, 91, 92, 93, 94, 95];
+pub const DYNAMIC: [usize; 9] = [24, 42, 43, 44, 46, 47, SWIFT, 94, 95];
 pub fn dynamic_meshes() -> impl Iterator<Item = Mesh> {
     DYNAMIC
         .map(|id| {
@@ -70,12 +70,19 @@ pub fn dynamic_instances(
         &mut sorted[SWIFT],
         &|_, _| true,
     );
+    // The collision survey supplies full-size trees even at low quality.
+    // Only their contact shadows come from the local meadow tiles.
+    for id in [24, 45, 47, 90, 91, 92, 93] {
+        for &item in &sorted[id] {
+            let [x, y, _] = item.placement().1;
+            if (x - body.x).hypot(y - body.y) < 65. {
+                crate::render::prints::stamp(id, &item, &mut patches);
+            }
+        }
+    }
     for (group, id) in DYNAMIC.into_iter().enumerate() {
         for &item in &sorted[id] {
             let (_, [x, y, z], [w, d, h], yaw) = item.placement();
-            if matches!(id, 24 | 45 | 47 | 90..=93) && (x - body.x).hypot(y - body.y) < 65. {
-                crate::render::prints::stamp(id, &item, &mut patches);
-            }
             let [u, v] = item.grade();
             let h = if id == SWIFT {
                 h
@@ -184,9 +191,6 @@ pub fn enemies() -> impl Iterator<Item = Mesh> {
     })
 }
 
-/// Walking radius covered by the static VR scene, in metres.
-pub const RANGE: f32 = 35.;
-
 /// Match the simulation slots. The starter has its own rig archive.
 pub fn weapons() -> impl Iterator<Item = Mesh> {
     std::iter::once(crate::render::starter()).chain(archive::loadouts().enumerate().map(
@@ -209,7 +213,7 @@ pub struct Mesh {
     pub instances: Vec<[f32; 11]>,
 }
 
-pub fn basin(eye: [f32; 3]) -> impl Iterator<Item = Mesh> {
+pub fn basin() -> impl Iterator<Item = Mesh> {
     let (ground, indices) = terrain_data();
     let mut vertices = Vec::with_capacity(ground.len() / 2);
     for v in ground.chunks_exact(48) {
@@ -226,42 +230,91 @@ pub fn basin(eye: [f32; 3]) -> impl Iterator<Item = Mesh> {
         indices,
         instances: vec![[0., 0., 0., 0., 1., 1., 1., -1., 0., 0., 0.]],
     };
-    let mut groups = vec![Vec::new(); archive::field().count()];
-    for d in scenery() {
-        let (id, [x, y, z], [w, l, h], yaw) = d.item.placement();
-        // Cover the walking range plus physical head movement.
-        let distance = (x - eye[0]).hypot(y - eye[1]).hypot(z - eye[2]);
-        if distance > d.distance * 1.48 + d.radius + RANGE + 3. {
-            continue;
-        }
-        // Only the slope-aware meshes in ink.wgsl use these fields as a grade.
-        let style = d.item.style();
-        if id == 31 {
-            let [tint, _] = d.item.grade();
-            groups[id].push([x, y, z, yaw, w, l, h, 31., tint, 0., style]);
-            continue;
-        }
-        let [u, v] = match id {
-            15 | 19 | 24 | 35 | 51..=53 | 88 | 118..=121 | 135 | 136 | 152..=156 | 158 | 159 => {
-                d.item.grade()
-            }
-            30 if matches!(style, 4. | 5. | 9. | 10.) => d.item.grade(),
-            _ => [0.; 2],
-        };
-        groups[id].push([x, y, z, yaw, w, l, h, id as f32, u, v, style]);
-    }
-    std::iter::once(terrain).chain(archive::field().zip(groups).enumerate().filter_map(
-        |(id, (model, instances))| {
-            if instances.is_empty() {
+    std::iter::once(terrain).chain(archive::field().zip(groups()).enumerate().filter_map(
+        |(id, (model, items))| {
+            if items.is_empty() {
                 return None;
             }
-            let faces = model.faces();
-            let (vertices, indices) = model_data(&model.points(), &faces, id, false);
+            let (vertices, indices) = model_data(&model.points(), &model.faces(), id, false);
             Some(Mesh {
                 vertices,
                 indices,
-                instances,
+                instances: vec![],
             })
         },
     ))
+}
+
+// Keep the mesh order stable for the lifetime of the Vulkan buffers. Index
+// every placement once, including the surfaces in the grapple survey which
+// aren't in the ordinary scenery list.
+fn groups() -> &'static [Vec<Decor>] {
+    static GROUPS: std::sync::OnceLock<Vec<Vec<Decor>>> = std::sync::OnceLock::new();
+    GROUPS.get_or_init(|| {
+        let mut groups: Vec<Vec<Decor>> = archive::field().map(|_| Vec::new()).collect();
+        for d in scenery() {
+            groups[d.id].push(Decor {
+                id: d.id,
+                item: d.item,
+                distance: d.distance,
+                radius: d.radius,
+            });
+        }
+        let mut add = |item: Item, distance| {
+            let (id, _, size, _) = item.placement();
+            groups[id].push(Decor {
+                id,
+                item,
+                distance,
+                radius: radius(id, size),
+            });
+        };
+        crate::court::walls(0., |_, item| add(item, 500.));
+        crate::meadow::trees(|item| add(item, 110.));
+        groups
+    })
+}
+
+/// Draw ranges move with the player. Submit both eyes from the same list.
+/// Keep even small grips in range of a full cast plus room-scale movement.
+pub fn scenery_instances(
+    body: &crate::motion::Motion,
+    tick: u32,
+    mut add: impl FnMut(usize, [f32; 11], f32),
+) {
+    for (group, items) in groups().iter().filter(|g| !g.is_empty()).enumerate() {
+        for decor in items {
+            let item = decor.item;
+            let (id, [x, y, z], [w, l, h], yaw) = item.placement();
+            let reach = (decor.distance * 1.48).max(world::GRAPPLE_RANGE + 4.) + decor.radius;
+            if (x - body.x).powi(2) + (y - body.y).powi(2) > reach * reach {
+                continue;
+            }
+            let style = item.style();
+            let [u, v] = match id {
+                15
+                | 19
+                | 24
+                | 31
+                | 35
+                | 51..=53
+                | 88
+                | 118..=121
+                | 135
+                | 136
+                | 152..=156
+                | 158
+                | 159
+                | 161 => item.grade(),
+                27 | 74 => [world::sway(item, tick), 0.],
+                30 if matches!(style, 4. | 5. | 9. | 10.) => item.grade(),
+                _ => [0.; 2],
+            };
+            add(
+                group,
+                [x, y, z, yaw, w, l, h, id as f32, u, v, style],
+                decor.radius,
+            );
+        }
+    }
 }

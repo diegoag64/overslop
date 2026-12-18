@@ -1,5 +1,5 @@
 use host::input::{XrButton, XrInput};
-use rogue_shooter_exact::motion::{Control, Motion};
+use rogue_shooter_exact::motion::{Cast, Control, Motion};
 
 #[derive(Default)]
 pub struct Player {
@@ -11,7 +11,7 @@ pub struct Player {
     anchor: Option<(u32, [f32; 3])>,
     last: Option<(u64, i64)>,
     remainder: i64,
-    tick: u32,
+    pub tick: u32,
     stride: f32,
     turn_ready: bool,
     walk_ready: bool,
@@ -19,12 +19,35 @@ pub struct Player {
     swap_ready: bool,
     reload_ready: bool,
     prev_ready: bool,
+    hook_ready: bool,
+    pending_cast: Option<Cast>,
+}
+pub struct Hook {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub extension: f32,
+    pub attached: bool,
+    pub tick: u32,
 }
 pub struct View {
     pub origin: [f32; 4],
     pub gun: [[f32; 4]; 4],
     pub weapon: Option<usize>,
     pub left: Option<[[f32; 4]; 4]>,
+    pub hook: Option<Hook>,
+}
+
+// Use the rendered launcher's cable guide in both presentation modes.
+fn launcher(origin: [f32; 4], left: host::input::XrController) -> ([f32; 3], [f32; 3]) {
+    let [x, y, z, yaw] = origin;
+    let (s, c) = yaw.sin_cos();
+    let [reach, rise] = super::launcher::PORT.map(|mm| mm * 0.001);
+    let p = left.grip.position + left.aim.forward() * reach + left.aim.up() * rise;
+    let f = left.aim.forward();
+    (
+        [x + c * p.x - s * p.z, y - s * p.x - c * p.z, z + p.y],
+        [c * f.x - s * f.z, -s * f.x - c * f.z, f.y],
+    )
 }
 
 impl Player {
@@ -46,6 +69,7 @@ impl Player {
         }
     }
     fn cancel(&mut self) {
+        self.cancel_hook();
         self.combat.cancel();
         self.start_ready = false;
         self.remainder = 0;
@@ -57,6 +81,11 @@ impl Player {
         self.swap_ready = false;
         self.reload_ready = false;
         self.prev_ready = false;
+    }
+    fn cancel_hook(&mut self) {
+        self.hook_ready = false;
+        self.pending_cast = None;
+        self.body.cancel_cast();
     }
     pub fn update(&mut self, input: &XrInput, focused: bool, epoch: u64, now: i64) -> View {
         self.feedback.clear();
@@ -156,6 +185,17 @@ impl Player {
         if active {
             let stick = left.stick;
             let walking = left.active && left.tracked;
+            let held = walking && left.down(XrButton::Trigger);
+            if !walking || (self.combat.started && self.combat.health == 0) {
+                self.cancel_hook();
+            } else {
+                if held && self.hook_ready {
+                    let (start, dir) = launcher(view.origin, left);
+                    self.pending_cast =
+                        Some(self.body.hand_cast(start, dir, self.tick.wrapping_add(1)));
+                }
+                self.hook_ready = !held;
+            }
             let length = stick.x.hypot(stick.y);
             if !walking {
                 self.walk_ready = false;
@@ -174,7 +214,7 @@ impl Player {
             while self.remainder >= 1_000_000_000 {
                 self.remainder -= 1_000_000_000;
                 let (s, c) = self.yaw.sin_cos();
-                let [ox, oy, oz, _] = view.origin;
+                let [ox, oy, oz, _] = self.origin(anchor);
                 let head = [ox + c * p.x - s * p.z, oy - s * p.x - c * p.z, oz + p.y];
                 let look = [
                     c * forward.x - s * forward.z,
@@ -186,24 +226,42 @@ impl Player {
                 if shoot && self.remainder >= 1_000_000_000 {
                     self.combat.aim(&view);
                 }
-                if !walking || (self.combat.started && self.combat.health == 0) {
+                if self.combat.started && self.combat.health == 0 {
+                    self.cancel_hook();
                     self.body.vx = 0.;
                     self.body.vy = 0.;
                     continue;
                 }
+                if !walking {
+                    self.body.vx = 0.;
+                    self.body.vy = 0.;
+                    if self.body.grounded {
+                        continue;
+                    }
+                }
                 self.tick = self.tick.wrapping_add(1);
                 let before = self.body;
-                self.body.step(Control {
+                let cast = self.pending_cast.take();
+                let control = Control {
                     tick: self.tick,
                     yaw,
                     side: stick.x * gain,
                     forward: stick.y * gain,
+                    grapple: cast.is_some() || (held && before.tether.is_some()),
                     ..Default::default()
-                });
-                if self.body.x.hypot(self.body.y) > rogue_shooter_exact::vr::RANGE {
-                    self.body = before;
-                    self.body.vx = 0.;
-                    self.body.vy = 0.;
+                };
+                self.body.step_with_cast(control, cast);
+                rogue_shooter_exact::arena::confine(&mut self.body, false);
+                if cast.is_some() {
+                    let (start, _) = launcher(view.origin, left);
+                    self.feedback.play("grapple", Some(start), 0.8, 1.);
+                    if self.body.tether.is_some() {
+                        self.feedback.pulse(0, 0.64, 64);
+                    } else {
+                        self.feedback.pulse(0, 0.18, 19);
+                    }
+                } else if before.tether.is_some() && self.body.tether.is_none() {
+                    self.feedback.pulse(0, 0.24, 25);
                 }
                 self.feedback
                     .movement(before, self.body, &mut self.stride, self.tick);
@@ -216,6 +274,25 @@ impl Player {
         }
         let mut view = self.view(anchor, right, tracked);
         if active && left.active && left.tracked {
+            let (start, dir) = launcher(view.origin, left);
+            if !self.combat.started || self.combat.health > 0 {
+                let cable = self.body.cable().or_else(|| {
+                    if !self.hook_ready {
+                        return None;
+                    }
+                    self.body
+                        .hand_cast(start, dir, self.tick.wrapping_add(1))
+                        .point()
+                        .map(|p| (p, 0.))
+                });
+                view.hook = cable.map(|(end, extension)| Hook {
+                    start,
+                    end,
+                    extension,
+                    attached: self.body.tether.is_some(),
+                    tick: self.tick,
+                });
+            }
             view.left = Some(
                 [
                     left.aim.right(),
@@ -253,6 +330,7 @@ impl Player {
         gun[1][3] = arsenal.reload() as f32 / 104.;
         View {
             origin,
+            hook: None,
             gun,
             left: None,
             weapon: tracked.then_some(arsenal.id()),
@@ -391,6 +469,160 @@ mod tests {
         assert_eq!(p.combat.arsenal.ammo(), 12);
         assert_eq!(p.combat.arsenal.reload(), 0);
     }
+    fn aim_at_cliff() -> XrInput {
+        let mut input = hands();
+        crate::inspect::cliff_pose(&mut input.hands[0]);
+        input
+    }
+    #[test]
+    fn grapple_left_trigger_swings_independently_and_release_keeps_momentum() {
+        let mut player = Player::default();
+        let mut input = aim_at_cliff();
+        let sight = player.update(&input, true, 1, 0).hook.unwrap();
+        assert_eq!(sight.extension, 0.);
+        input.hands[0].buttons = XrButton::Trigger.bit();
+        player.update(&input, true, 1, 17_000_000);
+        let anchor = player
+            .body
+            .tether
+            .expect("left hand should catch the cliff");
+        assert!(anchor[0] < -3. && anchor[2] > 3.);
+        assert_eq!(sight.end, anchor);
+        assert!(player.feedback.sounds.iter().any(|s| s.name == "grapple"));
+        assert!(player.feedback.pulses[0].is_some());
+        input.hands[0].aim = Default::default();
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        for i in 2..=24 {
+            player.update(&input, true, 1, i * 17_000_000);
+            assert_eq!(player.body.tether, Some(anchor));
+            assert!(!player.feedback.sounds.iter().any(|s| s.name == "grapple"));
+        }
+        assert!(player.combat.arsenal.ammo() < 12);
+        assert!(player.body.speed() > 8. && !player.body.grounded);
+        let speed = player.body.speed();
+        input.hands[0].buttons = 0;
+        player.update(&input, true, 1, 25 * 17_000_000);
+        assert!(player.body.tether.is_none() && player.body.speed() >= speed - 0.15);
+    }
+
+    #[test]
+    fn grapple_loss_cancels_queued_and_live_casts_until_release() {
+        for lost_focus in [false, true] {
+            for time in [5_000_000, 17_000_000] {
+                let mut player = Player::default();
+                let mut input = aim_at_cliff();
+                player.update(&input, true, 1, 0);
+                input.hands[0].buttons = XrButton::Trigger.bit();
+                player.update(&input, true, 1, time);
+                assert_eq!(player.body.tether.is_some(), time > 16_000_000);
+                input.hands[0].tracked = lost_focus;
+                let view = player.update(&input, !lost_focus, 1, time + 1_000_000);
+                assert!(view.hook.is_none() && player.body.tether.is_none());
+                input.hands[0].tracked = true;
+                for i in 1..=5 {
+                    let view = player.update(&input, true, 1, time + i * 17_000_000);
+                    assert!(view.hook.is_none() && player.body.tether.is_none());
+                    assert!(!player.feedback.sounds.iter().any(|s| s.name == "grapple"));
+                }
+                input.hands[0].buttons = 0;
+                player.update(&input, true, 1, time + 110_000_000);
+                input.hands[0].buttons = XrButton::Trigger.bit();
+                player.update(&input, true, 1, time + 127_000_000);
+                assert!(player.body.tether.is_some());
+            }
+        }
+    }
+    #[test]
+    fn grapple_miss_cannot_attach_when_aim_changes_before_tick() {
+        let mut player = Player::default();
+        let mut input = aim_at_cliff();
+        let cliff = input.hands[0].aim;
+        let q = &mut input.hands[0].aim.rotation;
+        q.x = std::f32::consts::FRAC_1_SQRT_2;
+        q.y = 0.;
+        q.z = 0.;
+        q.w = q.x;
+        assert!(player.update(&input, true, 1, 0).hook.is_none());
+        input.hands[0].buttons = XrButton::Trigger.bit();
+        player.update(&input, true, 1, 5_000_000);
+        input.hands[0].aim = cliff;
+        let mut sounds = 0;
+        for i in 1..=42 {
+            let view = player.update(&input, true, 1, i * 17_000_000);
+            sounds += player
+                .feedback
+                .sounds
+                .iter()
+                .filter(|s| s.name == "grapple")
+                .count();
+            if i == 1 {
+                assert!(view.hook.as_ref().unwrap().end[2] > 80.);
+            }
+            if i == 42 {
+                assert!(view.hook.is_none());
+            }
+            assert!(player.body.tether.is_none() && player.body.grounded);
+        }
+        assert_eq!(sounds, 1);
+    }
+    #[test]
+    fn grapple_uses_the_same_physics_at_90_and_120_hz() {
+        let swing = |hz: i64| {
+            let mut player = Player::default();
+            let mut input = aim_at_cliff();
+            player.update(&input, true, 1, 0);
+            for frame in 1..=hz {
+                input.hands[0].buttons = if frame <= hz / 2 {
+                    XrButton::Trigger.bit()
+                } else {
+                    0
+                };
+                player.update(&input, true, 1, frame * 1_000_000_000 / hz);
+            }
+            assert_eq!(player.tick, 60);
+            assert!(player.body.tether.is_none() && player.body.x < -1.);
+            player.body
+        };
+        assert_eq!(swing(90), swing(120));
+    }
+
+    #[test]
+    fn grapple_crosses_the_old_spawn_radius_without_losing_momentum() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.update(&input, true, 1, 0);
+        let radius = 100.;
+        p.body.y = radius - 0.01;
+        p.body.z = 45.;
+        p.body.grounded = false;
+        p.body.vy = 14.;
+        p.body.tether = Some([0., radius + 10., 50.]);
+        input.hands[0].buttons = XrButton::Trigger.bit();
+        p.hook_ready = false;
+        p.update(&input, true, 1, 17_000_000);
+        assert!(
+            p.body.tether.is_some() && p.body.y > radius && p.body.vy > 10.,
+            "{:?}",
+            p.body
+        );
+    }
+
+    #[test]
+    fn grapple_can_aim_away_from_a_wall_when_the_left_glove_clips_it() {
+        let mut body = Motion::default();
+        body.x = 4.16;
+        body.y = 8.25;
+        let ray = [-0.96, 0., -0.28];
+        let eye = [body.x, body.y, body.eye()];
+        let from = [4.62, body.y, body.eye()];
+        let ground = body
+            .hand_cast(eye, ray, 1)
+            .point()
+            .expect("clear escape ray");
+        assert_eq!(body.hand_cast(from, ray, 1).point(), Some(ground));
+        assert!(body.hand_cast(from, [1., 0., 0.], 1).point().is_none());
+    }
+
     #[test]
     fn snap_once_around_leaning_head() {
         let mut player = Player::default();

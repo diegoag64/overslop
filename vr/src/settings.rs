@@ -52,22 +52,27 @@ impl Quality {
     }
 }
 
+const HANDS: usize = LABELS.len();
+const MIX_START: usize = HANDS + 1;
 const MIX_LABELS: [&str; 3] = ["Effects", "Music", "Haptics"];
 const LEVELS: [&str; 5] = ["Off", "25%", "50%", "75%", "100%"];
 const DEFAULT_MIX: [u8; 3] = [3, 2, 3];
 
 // Preserve the six graphics bytes in existing installs. Preset changes
 // never touch the independent effects, music and vibration levels.
-fn decode(data: &[u8]) -> Option<(Quality, [u8; 3])> {
+fn decode(data: &[u8]) -> Option<(Quality, [u8; 3], bool)> {
     let q = Quality::decode(data.get(..6)?)?;
-    let levels = match &data[6..] {
-        [] => DEFAULT_MIX,
-        [a, b, c] if [a, b, c].iter().all(|v| **v < 5) => [*a, *b, *c],
+    let (levels, gloves) = match &data[6..] {
+        [] => (DEFAULT_MIX, false),
+        [a, b, c] => ([*a, *b, *c], false),
+        [a, b, c, mode @ 0..=1] => ([*a, *b, *c], *mode == 1),
         _ => return None,
     };
-    Some((q, levels))
+    levels.iter().all(|&v| v < 5).then_some((q, levels, gloves))
 }
 pub struct Menu {
+    pub gloves: bool,
+    saved_gloves: bool,
     pub levels: [u8; 3],
     saved_levels: [u8; 3],
     pub quality: Quality,
@@ -85,11 +90,11 @@ impl Menu {
             .then(|| std::env::var_os("LOCALAPPDATA"))
             .flatten()
             .map(|dir| PathBuf::from(dir).join("Overslop/pcvr-v1.bin"));
-        let (stored, levels) = file
+        let (stored, levels, gloves) = file
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|d| decode(&d))
-            .unwrap_or((PRESETS[2], DEFAULT_MIX));
+            .unwrap_or((PRESETS[2], DEFAULT_MIX, false));
         let quality = if let Some(name) = preset {
             PRESETS[NAMES
                 .iter()
@@ -104,6 +109,8 @@ impl Menu {
             saved: quality,
             levels,
             saved_levels: levels,
+            gloves,
+            saved_gloves: gloves,
             file,
             open: false,
             dirty: false,
@@ -131,9 +138,13 @@ impl Menu {
             if undo {
                 self.quality = self.saved;
                 self.levels = self.saved_levels;
+                self.gloves = self.saved_gloves;
             } else if let Some(path) = &self.file {
                 if let Err(e) = std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| {
-                    std::fs::write(path, [&self.quality.0[..], &self.levels].concat())
+                    std::fs::write(
+                        path,
+                        [&self.quality.0[..], &self.levels, &[u8::from(self.gloves)]].concat(),
+                    )
                 }) {
                     eprintln!(
                         "Settings apply for this session only ({e}); fix: check write access to {}",
@@ -146,6 +157,7 @@ impl Menu {
             self.open = true;
             self.saved = self.quality;
             self.saved_levels = self.levels;
+            self.saved_gloves = self.gloves;
             self.dirty = true;
             self.neutral = false;
         } else if self.open && left {
@@ -158,13 +170,15 @@ impl Menu {
                 self.dirty = true;
                 if y.abs() > x.abs() {
                     self.row = (self.row as i32 - y.signum() as i32)
-                        .rem_euclid((LABELS.len() + MIX_LABELS.len()) as i32)
+                        .rem_euclid((MIX_START + MIX_LABELS.len()) as i32)
                         as usize;
                 } else {
-                    if self.row < LABELS.len() {
+                    if self.row == HANDS {
+                        self.gloves = !self.gloves;
+                    } else if self.row < HANDS {
                         self.quality.change(self.row, x.signum() as i32);
                     } else {
-                        let v = &mut self.levels[self.row - LABELS.len()];
+                        let v = &mut self.levels[self.row - MIX_START];
                         *v = (i32::from(*v) + x.signum() as i32).clamp(0, 4) as u8;
                     }
                 }
@@ -178,22 +192,33 @@ impl Menu {
         let white = [246, 244, 223, 255];
         canvas.rect(0, 0, 1024, 10, gold);
         canvas.text(44, 19, "OVERSLOP   /   PC VR SETTINGS", green);
-        for (i, label) in LABELS.iter().chain(&MIX_LABELS).enumerate() {
-            let y = 82 + i * 57 + if i >= LABELS.len() { 7 } else { 0 };
+        for (i, label) in LABELS
+            .iter()
+            .chain([&"Hands"])
+            .chain(&MIX_LABELS)
+            .enumerate()
+        {
+            let y = 73 + i * 53 + if i >= HANDS { 6 } else { 0 };
             let selected = i == self.row;
             let ink = [20, 26, 49, 255];
             canvas.rect(
                 38,
                 y,
                 948,
-                53,
+                50,
                 if selected { gold } else { [35, 47, 76, 255] },
             );
             canvas.text(64, y, label, if selected { ink } else { white });
             let value = if i == 0 {
                 self.quality.name()
-            } else if i >= LABELS.len() {
-                LEVELS[usize::from(self.levels[i - LABELS.len()])]
+            } else if i == HANDS {
+                if self.gloves {
+                    "Gloves"
+                } else {
+                    "Equipment"
+                }
+            } else if i >= MIX_START {
+                LEVELS[usize::from(self.levels[i - MIX_START])]
             } else {
                 VALUES[i - 1][self.quality.0[i - 1] as usize]
             };
@@ -248,6 +273,40 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equipment_is_default_and_switching_to_gloves_can_be_cancelled() {
+        let mut menu = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for h in &mut input.hands {
+            h.active = true;
+            h.tracked = true;
+        }
+        menu.update(&input, true);
+        input.hands[0].buttons = Button::Primary.bit();
+        menu.update(&input, true);
+        input.hands[0].buttons = 0;
+        assert!(!menu.gloves);
+        // Move to the first row after graphics.
+        for _ in 0..LABELS.len() {
+            input.hands[0].stick.y = 0.;
+            menu.update(&input, true);
+            input.hands[0].stick.y = -1.;
+            menu.update(&input, true);
+        }
+        input.hands[0].stick.y = 0.;
+        menu.update(&input, true);
+        input.hands[0].stick.x = 1.;
+        menu.update(&input, true);
+        assert!(menu.gloves);
+        assert_eq!(menu.levels, DEFAULT_MIX);
+        assert_eq!(menu.quality, PRESETS[2]);
+        input.hands[1].buttons = Button::Secondary.bit();
+        menu.update(&input, true);
+        assert!(!menu.open && !menu.gloves);
+    }
     #[test]
     fn edit_once_per_deflection_and_cancel_after_focus_loss() {
         let mut menu = Menu::load(false, None).unwrap();
@@ -331,9 +390,14 @@ mod tests {
     #[test]
     fn preserves_old_files_and_validates_levels() {
         let old = PRESETS[3].0;
-        assert_eq!(decode(&old), Some((PRESETS[3], DEFAULT_MIX)));
+        assert_eq!(decode(&old), Some((PRESETS[3], DEFAULT_MIX, false)));
         let mut data = [&old[..], &[0, 2, 4]].concat();
-        assert_eq!(decode(&data), Some((PRESETS[3], [0, 2, 4])));
+        assert_eq!(decode(&data), Some((PRESETS[3], [0, 2, 4], false)));
+        data.push(1);
+        assert_eq!(decode(&data), Some((PRESETS[3], [0, 2, 4], true)));
+        data[9] = 2;
+        assert!(decode(&data).is_none());
+        data[9] = 0;
         data[7] = 5;
         assert!(decode(&data).is_none());
     }

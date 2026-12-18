@@ -4,9 +4,12 @@ mod draw;
 mod effects;
 mod feedback;
 mod inspect;
+mod launcher;
 mod layout;
 mod player;
 mod settings;
+#[cfg(test)]
+mod travel;
 use exact_gpu_device::*;
 use host::StereoFrame;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -24,11 +27,9 @@ struct Basin {
 impl Basin {
     fn new() -> Result<Self> {
         let player = player::Player::default();
-        let body = player.body;
-        let spawn = [body.x, body.y, body.eye()];
         let shaders = exact_gpu_manifest::decode_vulkan_manifest(BUNDLE)?;
         Ok(Self {
-            scene: draw::Scene::new(spawn),
+            scene: draw::Scene::new(),
             key: shaders[0].reflection.key,
             player,
             first: true,
@@ -73,6 +74,7 @@ impl Basin {
         }
         let cameras = pair.cameras(0.045)?;
         self.scene.populate(
+            self.player.tick,
             &self.player.body,
             view.origin,
             &cameras,

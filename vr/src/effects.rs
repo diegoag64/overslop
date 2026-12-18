@@ -118,6 +118,64 @@ impl Batch {
             self.push(300., a, opacity, b, [width, tint as f32, 0.]);
         }
     }
+    fn cable(&mut self, hook: &super::player::Hook) {
+        let start = hook.start;
+        if hook.extension == 0. {
+            self.push(317., hook.end, 0., ZERO, ZERO);
+            return;
+        }
+        // Quadratic spacing keeps the coil smooth near the tracked hand.
+        let delta: Point = std::array::from_fn(|i| hook.end[i] - start[i]);
+        let [x, y, z] = delta;
+        let length = x.hypot(y).hypot(z);
+        if length < 0.01 {
+            return;
+        }
+        let horizontal = x.hypot(y);
+        let (s, c) = if horizontal > 0.001 {
+            (x / horizontal, y / horizontal)
+        } else {
+            (0., 1.)
+        };
+        let right = [c, -s, 0.];
+        let up = [-s * z / length, -c * z / length, horizontal / length];
+        let reach = hook.extension.powi(2);
+        let axis = |t: f32| std::array::from_fn(|i| start[i] + delta[i] * reach * t);
+        let width = |t: f32| (0.006 + 0.003 * length * reach * t).min(0.072);
+        let mut last = start;
+        for i in 1..=32 {
+            let u = i as f32 / 32.;
+            let t = u * u;
+            let (sin, cos) = (28. * u - 13. * hook.tick as f32 / 60.).sin_cos();
+            let r = width(t) * 1.38 * (std::f32::consts::PI * u).sin();
+            let p = axis(t);
+            let next = std::array::from_fn(|j| p[j] + (right[j] * cos + up[j] * sin) * r);
+            self.push(
+                300.,
+                axis((u - 1. / 32.).powi(2)),
+                0.98,
+                p,
+                [width(t) * 1.3, 0x17dffa as f32, 1.],
+            );
+            self.line(last, next, width(t) * 0.52, 0xd8ffff, 0.95);
+            last = next;
+        }
+        let pulse = 1. - (hook.tick % 28) as f32 / 28.;
+        self.line(
+            axis((pulse - 0.063).max(0.)),
+            axis(pulse),
+            width(pulse) * 1.45,
+            0xffe58d,
+            1.,
+        );
+        self.push(
+            317.,
+            axis(1.),
+            if hook.attached { 1. } else { 2. },
+            ZERO,
+            ZERO,
+        );
+    }
     fn arc(&mut self, a: Point, b: Point, age: f32) {
         // The same eight-piece discharge and two-tick jitter as reactions.rs.
         let mut last = a;
@@ -334,6 +392,9 @@ pub fn instances(
     for shot in &combat.effects.0 {
         out.shot(shot);
     }
+    if let Some(hook) = view.hook.as_ref().filter(|_| !menu) {
+        out.cable(hook);
+    }
     if let Some(id) = view.weapon.filter(|_| !menu) {
         let gun = &combat.arsenal;
         let label = if id == FANG {
@@ -348,10 +409,11 @@ pub fn instances(
         out.text(ZERO, low, NAMES[id], 316., 0.);
         out.text(ZERO, low, &label, 316., 1.);
     }
-    if let Some(hand) = view.left.filter(|_| !menu && combat.active()) {
+    let casting = view.hook.as_ref().is_some_and(|hook| hook.extension > 0.);
+    if let Some(hand) = view.left.filter(|_| !menu && combat.active() && !casting) {
         let [a, b, d, _] = hand[3];
         let mut wrist = basin(a, b, d);
-        wrist[2] += 0.14;
+        wrist[2] += 0.17;
         let d = (wrist[0] - head[0])
             .hypot(wrist[1] - head[1])
             .hypot(wrist[2] - head[2]);

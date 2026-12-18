@@ -423,6 +423,7 @@ mod tests {
                 "fang",
                 "breacher",
                 "sleeve",
+                "grapple",
                 "step",
                 "land",
                 "splash",

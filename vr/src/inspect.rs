@@ -10,6 +10,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     let mut pair = synthetic();
     let original = basin.menu.quality;
     let mut previous: Option<[Vec<u8>; 2]> = None;
+    let mut spawn = None;
     for (step, label) in [
         "basin",
         "lean",
@@ -42,6 +43,16 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "fang",
         "breacher",
         "reload",
+        "hook-gloves",
+        "hook-idle",
+        "hook-aim",
+        "hook-cast",
+        "hook-swing",
+        "hook-release",
+        "district-west",
+        "district-east",
+        "district-court",
+        "district-return",
     ]
     .into_iter()
     .enumerate()
@@ -237,11 +248,69 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
         }
+        if label.starts_with("hook-") {
+            let left = &mut pair.input.hands[0];
+            cliff_pose(left);
+            basin.menu.gloves = label == "hook-gloves";
+            left.buttons = if matches!(
+                label,
+                "hook-gloves" | "hook-idle" | "hook-cast" | "hook-swing"
+            ) {
+                host::input::XrButton::Trigger.bit()
+            } else {
+                0
+            };
+            if matches!(label, "hook-gloves" | "hook-idle") {
+                basin.player = Default::default();
+            }
+            if label == "hook-swing" {
+                // Keep desktop-sized frame gaps out of the XR focus reset path.
+                let base = pair.time.as_nanos();
+                for i in 0..8 {
+                    basin
+                        .player
+                        .update(&pair.input, true, pair.focus_epoch, base + i * 16_666_667);
+                }
+            }
+            if matches!(label, "hook-swing" | "hook-release") {
+                pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 8 * 16_666_667);
+            }
+            pair.input.hands[1].tracked = true;
+            pair.input.hands[1].grip.position.x = 0.19;
+            pair.input.hands[1].grip.position.z = -0.48;
+        }
+        if label.starts_with("district-") {
+            // Move the same resident scene to distant gameplay sites, then
+            // return to the starting pose without rebuilding the geometry.
+            let sites = rogue_shooter_exact::world::STARTS;
+            let [x, y] = match label {
+                "district-west" => sites[1],
+                "district-east" => sites[5],
+                "district-court" => [0., 651.],
+                _ => sites[0],
+            };
+            basin.player = Default::default();
+            let body = &mut basin.player.body;
+            body.x = x;
+            body.y = y;
+            body.z = rogue_shooter_exact::world::floor(x, y);
+            pair.input.hands = Default::default();
+            basin.inspection_time = 0.;
+            pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 8 * 16_666_667);
+        }
         if label == "animated" {
             basin.inspection_time = 1.5;
         }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if label.starts_with("hook-") {
+            let attached = matches!(label, "hook-cast" | "hook-swing");
+            if basin.player.body.tether.is_some() != attached {
+                return Err(
+                    "incorrect hook state; fix: check left trigger edges and cliff contact".into(),
+                );
+            }
+        }
         if matches!(label, "fire" | "contact" | "lost" | "graphics") {
             let feedback = &basin.player.feedback;
             let mut pulses = Vec::new();
@@ -306,6 +375,8 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             }
         }
         if extra.is_none()
+            && !label.starts_with("hook-")
+            && !label.starts_with("district-")
             && label != "reload"
             && !label.starts_with("pool")
             && !matches!(
@@ -327,9 +398,47 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         {
             check(&images[0], &images[1], 2..=10)?;
         }
+        if label == "basin" {
+            spawn = Some(images.clone());
+        } else if label == "district-return" && spawn.as_ref() != Some(&images) {
+            return Err("spawn changed after district travel; fix: restore the original visible scenery in both eyes".into());
+        }
         if let Some(last) = previous.take() {
             for (a, b) in last.iter().zip(&images) {
-                if label == "pool-shift" {
+                if label == "hook-idle" {
+                    // Same pose, first with gloves and then with equipment.
+                    // Both controller silhouettes must change in each eye.
+                    for range in [55..350, 580..935] {
+                        let mut changed = 0;
+                        for y in 600..920 {
+                            for x in range.clone() {
+                                let i = 4 * (y * 960 + x);
+                                if (0..3).any(|k| a[i + k].abs_diff(b[i + k]) > 48) {
+                                    changed += 1;
+                                }
+                            }
+                        }
+                        if changed < 2000 {
+                            return Err("unchanged hand silhouette; fix: switch both gloves and outlines with the equipment setting".into());
+                        }
+                    }
+                } else if label == "hook-aim" {
+                    // Only the sight appears on release after tracking resumes.
+                    // The cliff contact is behind the animated waterfall sheet.
+                    let mut changed = 0;
+                    for y in 190..355 {
+                        for x in 190..330 {
+                            let i = 4 * (y * 960 + x);
+                            if (0..3).any(|k| a[i + k].abs_diff(b[i + k]) > 48) {
+                                changed += 1;
+                            }
+                        }
+                    }
+                    println!("hook-aim: {changed} marker pixels");
+                    if changed < 65 {
+                        return Err("invisible grapple marker; fix: keep the cliff sight visible over the waterfall".into());
+                    }
+                } else if label == "pool-shift" {
                     check_pool(a, b)?;
                 } else if step == 1 {
                     check(a, b, 6..=22)?;
@@ -500,6 +609,22 @@ fn check(a: &[u8], b: &[u8], expected: std::ops::RangeInclusive<usize>) -> Resul
     Ok(())
 }
 
+pub fn cliff_pose(left: &mut host::input::XrController) {
+    left.active = true;
+    left.tracked = true;
+    left.grip.position.x = -0.23;
+    left.grip.position.y = -0.19;
+    left.grip.position.z = -0.43;
+    // Aim 0.41 radians left and 0.37 up toward the waterfall.
+    let (s, c) = 0.205_f32.sin_cos();
+    let (u, v) = 0.185_f32.sin_cos();
+    let q = &mut left.aim.rotation;
+    q.x = c * u;
+    q.y = s * v;
+    q.z = -s * u;
+    q.w = c * v;
+}
+
 fn synthetic() -> StereoFrame {
     let mut pair = StereoFrame {
         focus_epoch: 1,
@@ -547,7 +672,7 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
     pair.input.hands[1].grip.position.y = -0.24;
     pair.input.hands[1].grip.position.z = -0.43;
     basin.player.combat.start(&basin.player.body);
-    for (index, label) in ["spawn", "pool", "combat"].into_iter().enumerate() {
+    for (index, label) in ["spawn", "pool", "combat", "swing"].into_iter().enumerate() {
         if index == 1 {
             let body = &mut basin.player.body;
             body.x = -14.;
@@ -564,6 +689,12 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
             left.grip.position.x = -0.23;
             left.grip.position.y = -0.28;
             left.grip.position.z = -0.49;
+        }
+        if label == "swing" {
+            basin.player = Default::default();
+            basin.player.combat.start(&basin.player.body);
+            cliff_pose(&mut pair.input.hands[0]);
+            pair.input.hands[1].buttons = 0;
         }
         let mut samples = Vec::new();
         for frame in 0..150 {
@@ -591,8 +722,14 @@ pub fn bench(basin: &mut Basin) -> Result<()> {
                     0
                 };
             }
+            if label == "swing" && frame == 30 {
+                pair.input.hands[0].buttons = host::input::XrButton::Trigger.bit();
+            }
             let start = std::time::Instant::now();
             let frames = basin.frames(&pair, false)?;
+            if label == "swing" && frame == 60 && basin.player.body.tether.is_none() {
+                return Err("no swing in benchmark; fix: check the scripted cliff cast".into());
+            }
             for (id, frame) in pair.submissions.into_iter().zip(&frames) {
                 gpu.submit(id, frame);
             }

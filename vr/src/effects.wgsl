@@ -78,6 +78,10 @@
         offset=vec2f(0.,.098)+(q*vec2f(24.,27.)+vec2f(size.y,0.))*.00045;
         let cell=vec2f(size.x%16.,floor(size.x/16.));
         uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
+    }else if kind==317. {
+        // Keep the sight at the surface depth in both eyes.
+        let radius=clamp(d*.023,.024,1.45);
+        offset=q*radius;
     }else if kind==315. || kind==316. {
         // Gripped display, in metres. Keep it level during the reload tilt.
         offset=q*vec2f(.060,.028);
@@ -106,6 +110,10 @@
     pos+=offset.x*right+offset.y*up;
     var clip=project(pos-view.eye.xyz,1.);
     if kind>=309. && kind<=310. {clip.z=clip.w*.92;}
+    // The grip query already checks both hand and body sightlines. Waterfall
+    // paint can cover the underlying cliff. Bias only the UI depth, keeping
+    // the two projected centres and the rope itself in world space.
+    if kind==317. && at.w<1.5 {clip.z=max(clip.z,clip.w*.025);}
     return Paint(clip,attr,pos,vec2f(kind,at.w),data,uv,at.xyz);
 }
 
@@ -134,8 +142,10 @@ fn radar(q:vec2f)->vec4f{
             if d<.073{rgb=select(vec3f(1.,.174,.166),vec3f(1.,.974,.682),view.bots[i].state.z>.5);}
         }
         if abs(q.x)<(.153-q.y)*.48 && q.y> -.114+abs(q.x)*.48 {rgb=gold;}
-    }else if r<.967{rgb=gold;}
-    return vec4f(rgb,.97);
+    }else if r<.967{rgb=vec3f(.26,.97,1.);}
+    // Keep contacts opaque against the terrain, with translucent glass
+    // between the rings and a cyan rim matching the projector.
+    return vec4f(rgb,select(.84,1.,r>.93 || rgb.r>.6));
 }
 
 @fragment fn ef(p:Paint)->@location(0) vec4f{
@@ -149,6 +159,10 @@ fn radar(q:vec2f)->vec4f{
         let edge=abs(q.y);
         let core=1.-smoothstep(.22,.49,edge);
         c=vec4f(mix(p.color,vec3f(1.,.992,.886),core*.94),t*(1.-smoothstep(.7,1.,edge)));
+        if p.normal.z>.5 {
+            c=vec4f(mix(ink,c.rgb,1.-smoothstep(.57,.72,edge)),c.a);
+            c.a=t*(1.-smoothstep(.84,1.,edge));
+        }
     }else if kind==301. {
         // Mode, palette and attack shape are integer tags. Perspective
         // interpolation must not change a smoke lobe into a solid quad.
@@ -184,6 +198,21 @@ fn radar(q:vec2f)->vec4f{
         let width=clamp(fwidth(mask)*.55,.027,.14);
         let fill=smoothstep(.48-width,.48+width,mask);
         c=vec4f(mix(ink,select(gold,vec3f(1.),p.color.z>.5),fill),smoothstep(.29-width,.29+width,mask));
+    }else if kind==317.{
+        let r=length(q);
+        let m=min(abs(q.x),abs(q.y));
+        let latch=t>.5;
+        let accent=select(vec3f(.12,.97,1.),gold,latch);
+        let rim=abs(r-.65);
+        let ticks=m<.14 && r>.38 && r<.96;
+        if t>1.5 {
+            if r>.29 {discard;}
+            c=vec4f(vec3f(.46,1.,1.),.9);
+        }else{
+            if r>.19 && !ticks && rim>.156 {discard;}
+            let fill=(rim<.083 && m>.14) || (ticks && m<.075 && r<.886);
+            c=vec4f(select(select(ink,accent,fill),vec3f(1.),r<.113),.96);
+        }
     }else if kind==315.{
         let side=abs(q.x-.028*q.y);
         if side>.983 {discard;}

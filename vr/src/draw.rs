@@ -48,7 +48,11 @@ const EFFECTS: usize = 6;
 const SKY: usize = EFFECTS + 1;
 const PANEL: usize = SKY + 1;
 const TERRAIN: usize = PANEL + 1;
-const MAX_PLANTS: usize = 32768;
+fn outlined(id: i32) -> bool {
+    matches!(id, -10 | -8 | -7 | -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
+                    56..=58 | 60..=87 | 98..=156 | 159..=162 | 201..=209)
+}
+const MAX_INSTANCES: usize = 65536;
 #[derive(Default)]
 pub struct Scene {
     data: [Vec<u8>; 3],
@@ -58,11 +62,12 @@ pub struct Scene {
     maps: Vec<rogue_shooter_exact::vr::Map>,
     draws: Vec<(Span, Span)>,
     outlines: Vec<(usize, u32)>,
-    meadow: Vec<u8>,
-    plants: Vec<(usize, Span)>,
+    visible: Vec<u8>,
+    visible_ink: Vec<(usize, Span)>,
+    batches: Vec<(usize, Span)>,
 }
 impl Scene {
-    pub fn new(eye: [f32; 3]) -> Self {
+    pub fn new() -> Self {
         let mut scene = Self {
             maps: rogue_shooter_exact::vr::maps().into(),
             ..Self::default()
@@ -72,11 +77,12 @@ impl Scene {
         quad.instances.clear();
         for mesh in rogue_shooter_exact::vr::enemies()
             .chain([quad, backdrop(-5.), backdrop(-6.)])
-            .chain(rogue_shooter_exact::vr::basin(eye))
+            .chain(rogue_shooter_exact::vr::basin())
             .chain(rogue_shooter_exact::vr::dynamic_meshes())
             .chain(rogue_shooter_exact::vr::weapons())
             .chain([box_mesh(-4.)])
             .chain(rogue_shooter_exact::vr::gloves())
+            .chain([super::launcher::mesh()])
         {
             let base = (vertices.len() / 24) as u32;
             let start = (indices.len() / 4) as u32;
@@ -89,11 +95,10 @@ impl Scene {
             );
             // Closed surfaces use an inverted hull. Thin sheets carry edge
             // distances instead, and water and effects keep their own edges.
-            let ink = mesh.instances.first().is_some_and(|v| {
-                matches!(v[7] as i32,
-                    -8 | -7 | -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
-                    56..=58 | 60..=87 | 98..=156 | 159..=162 | 201..=209)
-            });
+            let ink = mesh
+                .instances
+                .first()
+                .is_some_and(|v| outlined(v[7] as i32));
             if ink {
                 scene.outlines.push((scene.draws.len(), first));
                 for mut item in mesh.instances.iter().copied() {
@@ -121,7 +126,7 @@ impl Scene {
         }
         scene.geometry_bytes = [vertices.len() as u64, indices.len() as u64];
         println!(
-            "Basin: {} meshes, {} instances",
+            "Basin: {} meshes, {} fixed instances",
             scene.draws.len(),
             instances.len() / 44
         );
@@ -135,48 +140,80 @@ impl Scene {
     // crowns in both views, including those straddling the near plane.
     pub fn populate(
         &mut self,
+        tick: u32,
         body: &rogue_shooter_exact::motion::Motion,
         origin: [f32; 4],
         eyes: &[host::EyeCamera; 2],
         quality: u8,
         time: f32,
     ) {
-        self.meadow.clear();
+        self.visible.clear();
         self.shadows.clear();
-        self.plants.clear();
+        self.batches.clear();
         let [x, y, z, yaw] = origin;
         let (s, c) = yaw.sin_cos();
         let matrices = eyes.each_ref().map(|eye| eye.matrix());
         let first = self.draws.len() - HELD - rogue_shooter_exact::vr::DYNAMIC.len();
+        let mut add = |mesh: usize, v: [f32; 11], radius: f32| {
+            let dx = v[0] - x;
+            let dy = v[1] - y;
+            let p = [c * dx - s * dy, v[2] - z, -s * dx - c * dy];
+            if !matrices.iter().any(|m| {
+                let row = |i: usize| m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12];
+                let extent = row(3) + radius * 3.;
+                row(0).abs().max(row(1).abs()) <= extent
+            }) {
+                return;
+            }
+            let start = (self.visible.len() / 44) as u32;
+            assert!(
+                (start as usize) < MAX_INSTANCES,
+                "instance buffer overflow; fix: raise MAX_INSTANCES for the expanded window"
+            );
+            if self.batches.last().map(|p| p.0) != Some(mesh) {
+                self.batches.push((mesh, Span { start, end: start }));
+            }
+            self.batches.last_mut().unwrap().1.end += 1;
+            self.visible
+                .extend(v.into_iter().flat_map(f32::to_le_bytes));
+        };
+        rogue_shooter_exact::vr::scenery_instances(body, tick, |i, v, r| {
+            add(TERRAIN + 1 + i, v, r)
+        });
         rogue_shooter_exact::vr::dynamic_instances(
             body,
             quality,
             time,
-            |group, v, radius| {
-                let dx = v[0] - x;
-                let dy = v[1] - y;
-                let p = [c * dx - s * dy, v[2] - z, -s * dx - c * dy];
-                if !matrices.iter().any(|m| {
-                    let row =
-                        |i: usize| m[i] * p[0] + m[i + 4] * p[1] + m[i + 8] * p[2] + m[i + 12];
-                    let extent = row(3) + radius * 3.;
-                    row(0).abs().max(row(1).abs()) <= extent
-                }) {
-                    return;
-                }
-                let start = (self.meadow.len() / 44) as u32;
-                assert!(
-                    (start as usize) < MAX_PLANTS,
-                    "meadow overflow; fix: raise MAX_PLANTS for the expanded window"
-                );
-                if self.plants.last().map(|p| p.0) != Some(first + group) {
-                    self.plants
-                        .push((first + group, Span { start, end: start }));
-                }
-                self.plants.last_mut().unwrap().1.end += 1;
-                self.meadow.extend(v.into_iter().flat_map(f32::to_le_bytes));
-            },
+            |group, v, radius| add(first + group, v, radius),
             |t| self.shadows.push(t),
+        );
+        self.visible_ink.clear();
+        for (mesh, span) in &self.batches {
+            let mut start = None;
+            for i in span.start..span.end {
+                let offset = i as usize * 44;
+                let mut data: [u8; 44] = self.visible[offset..offset + 44].try_into().unwrap();
+                let tag = f32::from_le_bytes(data[28..32].try_into().unwrap());
+                if !outlined(tag as i32) {
+                    break;
+                }
+                start.get_or_insert((self.visible.len() / 44) as u32);
+                data[28..32].copy_from_slice(&(tag + 512.).to_le_bytes());
+                self.visible.extend(data);
+            }
+            if let Some(start) = start {
+                self.visible_ink.push((
+                    *mesh,
+                    Span {
+                        start,
+                        end: (self.visible.len() / 44) as u32,
+                    },
+                ));
+            }
+        }
+        assert!(
+            self.visible.len() <= MAX_INSTANCES * 44,
+            "instance overflow; fix: resize the shared scene buffer"
         );
     }
 }
@@ -211,7 +248,7 @@ fn setup(
     commands.push(CreateBuffer(
         h(4),
         BufferDesc {
-            size: (MAX_PLANTS * 44) as u64,
+            size: (MAX_INSTANCES * 44) as u64,
             usage: BufferUsage::COPY_DST | BufferUsage::VERTEX,
         },
     ));
@@ -436,16 +473,16 @@ pub fn frame(
             });
             bytes.extend_from_slice(&scene.fx);
         }
-        if !scene.meadow.is_empty() {
+        if !scene.visible.is_empty() {
             commands.push(WriteBuffer {
                 buffer: h(4),
                 offset: 0,
                 bytes: ByteRange {
                     offset: bytes.len() as u32,
-                    length: scene.meadow.len() as u32,
+                    length: scene.visible.len() as u32,
                 },
             });
-            bytes.extend_from_slice(&scene.meadow);
+            bytes.extend_from_slice(&scene.visible);
         }
         if menu.dirty {
             let data = menu.panel();
@@ -510,13 +547,21 @@ pub fn frame(
             .chain(head.into_iter().flatten())
             .flat_map(f32::to_le_bytes),
     );
-    bytes.extend(
-        view.left
-            .unwrap_or_default()
-            .into_iter()
-            .flatten()
-            .flat_map(f32::to_le_bytes),
-    );
+    let mut offhand = view.left.unwrap_or_default();
+    if let Some(hook) = &view.hook {
+        offhand[0][3] = if hook.attached {
+            2.
+        } else if hook.extension == 0. {
+            1.
+        } else {
+            0.
+        };
+        // Gear down the drum to one radian per metre of visible cable.
+        // It reverses as the player approaches the grip and stops at rest.
+        let [x, y, z] = std::array::from_fn(|i| hook.end[i] - hook.start[i]);
+        offhand[1][3] = -hook.extension.powi(2) * x.hypot(y).hypot(z);
+    }
+    bytes.extend(offhand.into_iter().flatten().flat_map(f32::to_le_bytes));
     let gun = &combat.0.arsenal;
     bytes.extend_from_slice(rogue_shooter_exact::vr::vr_grip(
         gun.id(),
@@ -575,8 +620,11 @@ pub fn frame(
         !menu.open
             && match i {
                 0..=7 => view.weapon == Some(i),
-                8 | 9 => view.weapon.is_some(),
-                _ => view.left.is_some(),
+                8 => view.weapon.is_some(),
+                9 => menu.gloves && view.weapon.is_some(),
+                10 => menu.gloves && view.left.is_some(),
+                11 => !menu.gloves && view.left.is_some(),
+                _ => unreachable!(),
             }
     };
     for i in 0..HELD {
@@ -597,18 +645,7 @@ pub fn frame(
             1,
         );
     }
-    for (i, (_, span)) in scene
-        .draws
-        .iter()
-        .enumerate()
-        .take(weapons)
-        .skip(TERRAIN + 1)
-    {
-        if span.end > span.start {
-            draw(&mut commands, i, 3, span.start, span.end - span.start);
-        }
-    }
-    for (mesh, span) in &scene.plants {
+    for (mesh, span) in &scene.batches {
         draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
     }
     // Draw the expensive terrain after foreground occluders, then the sky.
@@ -619,6 +656,9 @@ pub fn frame(
     }
     if ink != 0 {
         commands.push(SetPipeline(h(2 + aa as u32)));
+        for (mesh, span) in &scene.visible_ink {
+            draw(&mut commands, *mesh, 4, span.start, span.end - span.start);
+        }
         for &(mesh, start) in &scene.outlines {
             if mesh < EFFECTS {
                 for (slot, b) in combat.0.horde.bots.iter().enumerate() {
@@ -648,4 +688,4 @@ pub fn frame(
     });
     Frame { commands, bytes }
 }
-const HELD: usize = 8 + 3; // arsenal, health strip and both hands
+const HELD: usize = 8 + 4; // arsenal, health strip, both gloves and launcher

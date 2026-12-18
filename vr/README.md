@@ -9,6 +9,7 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | Input | Action |
 | --- | --- |
 | Left stick | Walk relative to head direction, up to 2.52 m/s on level ground |
+| Left trigger | Aim with the left hand, hold to grapple, release to coast |
 | Right stick left or right | Turn 30 degrees, then center the stick before turning again |
 | Right controller | Position the grip and aim the barrel |
 | A | Start the first wave or replay it after victory or defeat |
@@ -18,18 +19,45 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | X or click the left stick | Open Settings and pause the fight |
 
 Center the sticks and release the buttons after returning from the dashboard.
-Walking uses the game's 60 Hz movement and collision code within 35 metres
-of spawn. The scenery loads once. The meadow follows the player using
-the same world tiles as the browser.
+Traversal uses the game's 60 Hz movement and collision code across the
+kilometre-wide basin. Scenery follows the player through all eight districts.
+The map perimeter and the closed gates of the Hollow Court still block travel.
 
-Press A to fight the nine bots in wave one. Raise your left hand to see
-the radar and kill count. The top of the radar follows your gaze. Red
+The default **Equipment** view shows a floating weapon on the right and a
+mechanical grapple launcher on the left. To restore the original gloves,
+press X, change **Hands** to **Gloves** and press A. This preference is
+independent of the graphics preset and leaves the controls unchanged.
+
+Press A to fight the nine bots in wave one. Raise the launcher to see
+the radar and kill count above it. The top of the radar follows your gaze. Red
 chevrons mark distant targets. They turn gold during a windup. Wounded
 bots show a health bar. The enemy director uses the tracked head pose.
 
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
 flashes at the edge of your vision. Press A after victory or defeat to
 restore health and refill all magazines at your current position.
+
+## Grappling
+
+Point your left hand at the cliff near the top of the waterfall. A cyan
+sight marks a reachable surface up to 88 metres away. The launcher's rear
+lights brighten when a surface is in reach. Hold the left trigger to
+latch. The sight and lights turn gold and the controller gives a firm
+pulse. A light tap means the cast missed. Release before trying again.
+
+Steer with the left stick while the winch pulls you in. The cable follows
+the launcher and stays attached to the original spot as you look around.
+The drum turns as cable pays out or winds back in.
+You can fire and reload with your right hand throughout the swing.
+Release to keep your momentum. The wrist radar returns as the cable
+retracts. The camera follows your head without adding the desktop roll
+or changing the field of view.
+
+Opening Settings, recentering, losing focus or losing left-hand tracking
+cuts the line. Release the trigger before casting again. If your controller
+clips through a wall, point away from it to cast from your side of the
+wall. You can also grapple moving airships and cranes. The cable follows
+the moving attachment point.
 
 ## Weapons and reloads
 
@@ -55,8 +83,8 @@ tracks the animation. Weapon changes and firing resume once it finishes.
 The left hand stays tracked throughout. There is no manual magazine grab.
 
 Damage numbers show the health lost on each hit. Smoke, sparks and knockout
-bursts stay at the impact as you turn, move or swap guns. The right glove
-and gun kick together without moving the camera or changing the shot.
+bursts stay at the impact as you turn, move or swap guns. The weapon
+recoils without moving the camera or changing the shot.
 
 ## Audio and haptics
 
@@ -146,6 +174,12 @@ restart. Inspect the wave, flight and attack image pairs in the same folder.
 The far fixture checks a drone and its marker 56 metres ahead. Contact
 and debris capture an Arc Comet kill and chain hit seven ticks apart.
 Radar, clear and down cover the wrist display and both replay prompts.
+The hook sequence checks both controller silhouettes when changing from
+Gloves to Equipment. It compares the cliff sight against the same pose with the
+trigger held through tracking recovery. Both eyes must show the marker
+over the waterfall. The next frames cover a cast, swing and release.
+The district sequence visits the west, east and Hollow Court gates, then
+checks that both eyes reproduce the original spawn view on return.
 The verification also checks fixed-world materials, a 1 mm motion over the
 pool, animated falls and a paused graphics edit followed by cancellation.
 Use `bun vr/run.mjs inspect ultra` to check a particular preset.
@@ -159,8 +193,8 @@ and the dashboard silences playback. Confirm a held trigger stays quiet
 when focus returns until you release and press it again.
 
 Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
-the first wave at spawn, beside the pool and during repeated Arc Comet
-chains with both hands tracked. Each view warms up for 30 pairs
+the first wave at spawn, beside the pool, during repeated Arc Comet
+chains and on a swing toward the cliff. Each view warms up for 30 pairs
 and measures 120 pairs with animation enabled. Timings include CPU frame
 preparation and a GPU drain per pair. They exclude image readback, validation,
 OpenXR, the compositor, encoding and streaming.
@@ -174,6 +208,7 @@ OpenXR, the compositor, encoding and streaming.
 | Breacher reload | ![Left reload](proof/reload-0.png) | ![Right reload](proof/reload-1.png) |
 | Chain hit | ![Left impact](proof/contact-0.png) | ![Right impact](proof/contact-1.png) |
 | First wave | ![Left radar](proof/radar-0.png) | ![Right radar](proof/radar-1.png) |
+| Grapple swing | ![Left cable](proof/hook-swing-0.png) | ![Right cable](proof/hook-swing-1.png) |
 | Pool | ![Left reflection](proof/pool-0.png) | ![Right reflection](proof/pool-1.png) |
 | Graphics | ![Left settings](proof/graphics-0.png) | ![Right settings](proof/graphics-1.png) |
 
