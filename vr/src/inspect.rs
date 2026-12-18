@@ -36,9 +36,19 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     };
     pair.input.head_tracked = true;
     let mut previous: Option<[Vec<u8>; 2]> = None;
-    for (step, label) in ["basin", "lean", "sidewinder", "fire", "comet", "lost"]
-        .into_iter()
-        .enumerate()
+    for (step, label) in [
+        "basin",
+        "lean",
+        "sidewinder",
+        "fire",
+        "comet",
+        "lost",
+        "offset",
+        "pool",
+        "pool-shift",
+    ]
+    .into_iter()
+    .enumerate()
     {
         pair.time = xr::Time::from_nanos(step as i64 * 16_666_667);
         pair.submissions = [
@@ -48,7 +58,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if step >= 2 {
             let right = &mut pair.input.hands[1];
             right.active = true;
-            right.tracked = step != 5;
+            right.tracked = step < 5;
             right.grip.position.x = 0.30;
             right.grip.position.y = -0.24;
             right.grip.position.z = -0.43;
@@ -57,6 +67,28 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 4 => host::input::XrButton::Secondary.bit(),
                 _ => 0,
             };
+        }
+        if label == "offset" {
+            // Cancel a virtual sidestep with a physical lean. Both eyes must
+            // see the same surfaces as "lost", including their painted detail.
+            basin.player.body.x += 0.5;
+            pair.input.head.position.x -= 0.5;
+            for view in &mut pair.views {
+                view.pose.position.x -= 0.5;
+            }
+        }
+        if label.starts_with("pool") {
+            let body = &mut basin.player.body;
+            body.x = -14.;
+            body.y = 14.;
+            body.z = rogue_shooter_exact::world::water(body.x, body.y).unwrap();
+            let shift = if label == "pool" { 0. } else { 0.001 };
+            pair.input.head.position.x = shift;
+            pair.input.head.position.y = shift;
+            for (view, eye) in pair.views.iter_mut().zip([-0.032, 0.032]) {
+                view.pose.position.x = eye + shift;
+                view.pose.position.y = shift;
+            }
         }
         let frames = basin.frames(&pair, true)?;
         for (id, frame) in pair.submissions.into_iter().zip(&frames) {
@@ -85,11 +117,17 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
-        check(&images[0], &images[1], 2..=10)?;
+        if !label.starts_with("pool") {
+            check(&images[0], &images[1], 2..=10)?;
+        }
         if let Some(last) = previous.take() {
             for (a, b) in last.iter().zip(&images) {
-                if step == 1 {
+                if label == "pool-shift" {
+                    check_pool(a, b)?;
+                } else if step == 1 {
                     check(a, b, 6..=22)?;
+                } else if label == "offset" {
+                    check_surfaces(a, b)?;
                 } else if a == b {
                     return Err(format!(
                         "no change at {label}; fix: check right controller tracking and actions"
@@ -109,6 +147,47 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     let messages = gpu.close_with_validation_messages()?;
     if !messages.is_empty() {
         return Err(format!("{messages:?}; fix: resolve Vulkan validation messages").into());
+    }
+    Ok(())
+}
+
+fn check_pool(a: &[u8], b: &[u8]) -> Result<()> {
+    let mut flashes = 0;
+    for y in 600..840 {
+        for x in 320..640 {
+            let i = (y * 960 + x) * 4;
+            if a[i].abs_diff(b[i]) > 48 {
+                flashes += 1;
+            }
+        }
+    }
+    println!("Pool pixels changing by over 48 red levels: {flashes}");
+    if flashes > 76 {
+        return Err("pool flicker under 1 mm head motion; fix: check water material selection and filtering".into());
+    }
+    Ok(())
+}
+
+fn check_surfaces(a: &[u8], b: &[u8]) -> Result<()> {
+    // Interior patches avoid the silhouette edges and the weapon.
+    let mut worst = 0.0_f64;
+    for (name, x, y) in [("ground", 430, 720), ("waterfall", 190, 240)] {
+        let mut error = 0u64;
+        for row in y..y + 96 {
+            let start = (row * 960 + x) * 4;
+            for i in start..start + 80 * 4 {
+                error += u64::from(a[i].abs_diff(b[i]));
+            }
+        }
+        let mean = error as f64 / (80. * 96. * 3.);
+        println!("{name} mean RGB difference: {mean:.4}");
+        worst = worst.max(mean);
+    }
+    if worst > 0.5 {
+        return Err(
+            "surface drift at fixed viewpoint; fix: sample terrain and water in basin coordinates"
+                .into(),
+        );
     }
     Ok(())
 }

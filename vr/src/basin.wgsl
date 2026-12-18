@@ -4,7 +4,11 @@ struct Paint {
     @builtin(position) clip: vec4f,
     @location(0) color: vec3f,
     @location(1) world: vec3f,
-    @location(2) surface: vec3f,
+    // Model and style are constant per instance. Perspective interpolation
+    // can round pool style 3 above the water cutoff on alternating rows.
+    @location(2) @interpolate(flat) surface: vec2f,
+    @location(3) relative: vec3f,
+    @location(4) trail: f32,
 }
 @vertex fn vs(@location(0) point: vec3f, @location(1) face: u32, @location(2) paint: u32,
               @location(3) at: vec4f, @location(4) size: vec4f, @location(5) params: vec3f,
@@ -19,7 +23,7 @@ struct Paint {
         let normal=axes*unpack4x8snorm(face).xyz;
         let light=.59+.56*max(dot(normal,vec3f(-.48,.8,.36)),0.);
         let rgb=unpack4x8unorm(paint).xyz;
-        return Paint(view.clip*vec4f(pos,1.),select(rgb*rgb*light,rgb,pulse),pos,vec3f(200.,0.,0.));
+        return Paint(view.clip*vec4f(pos,1.),select(rgb*rgb*light,rgb,pulse),vec3f(0.),vec2f(200.,0.),pos,0.);
     }
     let grade=params.xy;
     let c=cos(at.w); let s=sin(at.w);
@@ -39,7 +43,9 @@ struct Paint {
     let horizontal=mat2x2f(cy,sy,-sy,cy)*local.xy;
     let clip=view.clip*vec4f(horizontal.x,local.z,-horizontal.y,1.);
     let trail=select(0.,bitcast<f32>(hull),size.w<0.);
-    return Paint(clip,rgb*rgb*light,local,vec3f(size.w,params.z,trail));
+    // Anchor procedural paint to the basin. Only projection and haze
+    // depend on the tracking origin, which moves during stick locomotion.
+    return Paint(clip,rgb*rgb*light,world,vec2f(size.w,params.z),local,trail);
 }
 fn noise(p:vec2f)->f32{
     let i=floor(p);
@@ -49,19 +55,25 @@ fn noise(p:vec2f)->f32{
     return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);
 }
 @fragment fn fs(p: Paint) -> @location(0) vec4f {
-    let d=length(p.world);
+    let d=length(p.relative);
     let haze=1.-exp(-.0028*d);
     var color=p.color;
     if p.surface.x<0. {
         let wash=noise(p.world.xy*1.4);
         let flecks=noise(p.world.xy*13.);
-        let grass=smoothstep(-.18,.19,p.surface.z+wash*.8+flecks*.25-.62);
+        let grass=smoothstep(-.18,.19,p.trail+wash*.8+flecks*.25-.62);
         let turf=mix(vec3f(.064,.21,.076),vec3f(.43,.58,.073),wash);
         color=mix(color,turf,grass)*(.81+.18*wash+.15*flecks);
-    } else if abs(p.surface.x-30.)<.1 && p.surface.y<=3. {
-        let falls=p.surface.y<2.;
+    } else if p.surface.x==30. && p.surface.y<=3. {
+        let falls=p.surface.y==1.;
         let uv=select(p.world.xy*vec2f(1.,6.),p.world.xz*vec2f(5.,.34),falls);
-        let streak=noise(uv)*.7+noise(uv*3.)*.3;
+        // At grazing angles one pixel spans several ripples. Fade each
+        // noise layer toward its mean before the highlights alias.
+        let footprint=fwidth(uv);
+        let span=max(footprint.x,footprint.y);
+        let coarse=mix(noise(uv),.5,smoothstep(.35,1.,span));
+        let fine=mix(noise(uv*3.),.5,smoothstep(.35,1.,span*3.));
+        let streak=coarse*.7+fine*.3;
         color=mix(vec3f(.014,.32,.53),vec3f(.21,.86,.91),streak);
         color=mix(color,vec3f(.9,1.,1.),smoothstep(.68,.8,streak));
     }
