@@ -1,0 +1,10 @@
+{
+  "levels": {
+    "assets/crosswind.bin": 1,
+    "target/levels/basin.exactlevel": 0
+  },
+  "names": {
+    "0": "The Basin",
+    "1": "Crosswind"
+  }
+}

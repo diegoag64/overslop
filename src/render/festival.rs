@@ -207,12 +207,11 @@ fn a_turn_keeps_the_middle_of_the_sweep_on_a_narrow_display() {
 }
 
 impl Ink {
-    pub(super) fn festival(&mut self, view: crate::ArenaView, aspect: f32) {
+    pub(super) fn festival(&mut self, aspect: f32) {
         let art = self.art.as_ref().unwrap();
         let s = self.state;
         let items = &mut self.items;
         let batches = &mut self.batches;
-        let m = &view.game;
         let prior = self
             .motion
             .previous
@@ -268,6 +267,11 @@ impl Ink {
                 append(batches, batch, start, items.len());
             }
         }
+        let Some(view) = self.arena else {
+            batches.push(art.sky.clone());
+            return;
+        };
+        let m = &view.game;
         for (i, p) in m.roster().iter().enumerate() {
             if !m.present(i) {
                 continue;

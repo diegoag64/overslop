@@ -88,7 +88,7 @@ impl Item {
         self.0[11] = alpha.clamp(0., 1.) - 1.;
         self
     }
-    #[cfg(test)]
+    #[cfg(any(test, all(studio_preview, not(target_arch = "wasm32"))))]
     pub(crate) fn style(self) -> f32 {
         self.0[8]
     }
@@ -614,8 +614,10 @@ impl Producer for Ink {
                 self.camera
                     .update(&self.state, changes.tick().0, scene.coop_epoch);
                 self.team = scene.team;
-                self.opening = scene.opening;
-                if self.opening {
+                // The title and Studio both hide the HUD and hands. Only
+                // the title overrides the supplied camera.
+                self.opening = scene.opening || scene.preview;
+                if scene.opening {
                     // Keep clear sky under the masthead. Leave the two
                     // couriers apart in landscape and centre the nearer
                     // one between the logo and Play on narrow screens.
@@ -656,7 +658,7 @@ impl Producer for Ink {
                         fall::apply(&mut self.state);
                     }
                 }
-                self.plan(scene.pixels);
+                self.plan(scene.pixels, scene.preview);
                 self.overlay(scene.pixels);
                 if !self.slots {
                     for i in 0..SLOTS as u32 {
@@ -885,7 +887,7 @@ impl Ink {
         }
     }
 
-    fn plan(&mut self, [width, height]: [u32; 2]) {
+    fn plan(&mut self, [width, height]: [u32; 2], preview: bool) {
         let mut s = self.state;
         self.camera.shift(&mut s);
         let p = s.body;
@@ -900,8 +902,8 @@ impl Ink {
         for bucket in sorted.iter_mut() {
             bucket.clear();
         }
-        if let Some(view) = self.arena {
-            return self.festival(view, aspect);
+        if self.arena.is_some() || (preview && s.entry == 1) {
+            return self.festival(aspect);
         }
         let visible = view_test(&s, aspect);
         let court = s.in_court() || s.gate >= 22;
@@ -991,7 +993,13 @@ impl Ink {
             };
             sorted[bucket].push(item);
         }
-        crate::court::fill(&s, sorted);
+        // Show the same open seal as the navigation snapshot without
+        // starting the court camera sequence or hiding the surrounding basin.
+        if preview {
+            crate::court::fill(&State { gate: 225, ..s }, sorted);
+        } else {
+            crate::court::fill(&s, sorted);
+        }
         for id in (61..=65).chain([128, 129]) {
             sorted[id].retain(|t| visible(*t, landscape::radius(id, t.placement().2)));
         }
