@@ -115,6 +115,7 @@ impl Combat {
             body,
             [body.x, body.y, body.eye()],
             [0., 1., 0.],
+            None,
             &mut Feedback::default(),
         );
     }
@@ -123,6 +124,7 @@ impl Combat {
         body: &Motion,
         eye: [f32; 3],
         forward: [f32; 3],
+        punch: Option<vr::Strike>,
         feedback: &mut Feedback,
     ) {
         self.hurt = self.hurt.saturating_sub(1);
@@ -234,6 +236,10 @@ impl Combat {
                 }
             }
         }
+        if let Some(strike) = punch.filter(|_| self.hand_free()) {
+            let hit = self.tracked_punch(eye, strike);
+            self.punch_feedback(hit, feedback);
+        }
         if !self.started {
             return;
         }
@@ -292,6 +298,22 @@ impl Combat {
                     if dead { 162 } else { 86 },
                 );
             }
+        }
+    }
+    pub fn punch_feedback(&mut self, hit: Option<vr::PunchContact>, feedback: &mut Feedback) {
+        feedback.play("sleeve", None, 0.75, 1.1);
+        if let Some(hit) = hit {
+            self.confirm = 7;
+            self.effects.punch(hit);
+            feedback.play("knock", Some(hit.pos), 1., 1.);
+            if hit.ko {
+                feedback.play("break", Some(hit.pos), 0.74, 1.);
+            }
+            feedback.pulse(
+                0,
+                if hit.ko { 0.9 } else { 0.72 },
+                if hit.ko { 76 } else { 54 },
+            );
         }
     }
     pub fn paint(&self) -> Poses {

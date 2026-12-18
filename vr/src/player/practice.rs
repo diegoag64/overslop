@@ -96,13 +96,22 @@ impl Player {
                 let (start, dir) = launcher(view.origin, left);
                 step.grapple = Some((vec(start), vec(dir)));
             }
+            step.punch = self.jab.pending.take();
+            let jab = step.punch.is_some();
             let barrel = step.fire;
             let before = session.live.players[0];
             let body = self.body;
             self.combat.effects.advance();
-            session.practice_tick(step);
+            self.history
+                .capture(&self.body, &self.combat, Some(&session.live));
+            let impact = session.practice_tick(step);
             let m = &session.live;
+            let confirm = self.combat.confirm.saturating_sub(1);
             self.sync_match(m);
+            self.combat.confirm = self.combat.confirm.max(confirm);
+            if jab {
+                self.combat.punch_feedback(impact, &mut self.feedback);
+            }
             let me = m.players[0];
             if !before.active() && me.active() {
                 self.yaw = me.pawn.yaw - heading;
@@ -118,12 +127,11 @@ impl Player {
             }
             if me.shots != before.shots {
                 let (start, dir) = barrel.unwrap();
-                self.combat.effects.practice_shot(
-                    point(start),
-                    point(dir),
-                    me,
-                    me.kills != before.kills,
-                );
+                let gun_kill =
+                    me.kills.saturating_sub(before.kills) > u16::from(impact.is_some_and(|h| h.ko));
+                self.combat
+                    .effects
+                    .practice_shot(point(start), point(dir), me, gun_kill);
                 self.feedback.play(
                     if me.alt { "arc" } else { "shot" },
                     Some(point(start)),
@@ -133,11 +141,7 @@ impl Player {
                 self.feedback.pulse(1, 0.48, if me.alt { 62 } else { 30 });
                 if me.hit == 0 {
                     self.feedback.play(
-                        if me.kills != before.kills {
-                            "break"
-                        } else {
-                            "hit"
-                        },
+                        if gun_kill { "break" } else { "hit" },
                         Some(point(me.target)),
                         0.8,
                         1.,

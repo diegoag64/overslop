@@ -46,6 +46,7 @@ locally without a lobby or server.
 | Left grip | Slide while running |
 | Right grip | Dodge |
 | X | Jump. Tap for a short hop or hold for more height |
+| Short left-hand jab | Punch in Solo or Crosswind Practice, including during a reload |
 | Left trigger | Aim with the left hand, hold to grapple, release to coast |
 | Right stick left or right | Turn 30 degrees, then center the stick before turning again |
 | Right controller | Position the grip and aim the barrel |
@@ -171,6 +172,23 @@ stick click, either grip, or right stick up or down. Choosing an occupied
 input swaps the two actions. Move sideways on **Reset bindings** to restore
 the defaults. Press A to save or X to cancel edits on both pages.
 
+Two switches below **Reset bindings** default to **On**. You can change
+either one without changing your bindings or graphics preset.
+
+- **Motion smoothing** blends locomotion and enemy movement between 60 Hz
+  simulation ticks on faster displays. This adds up to one tick (16.7 ms)
+  of presentation delay to simulated movement. Head and hand tracking use
+  the latest poses. Both eyes and the spectator camera share the same motion.
+- **Physical melee** enables a left jab and a right-hand Fang sweep. Start near your chest, release
+  the trigger and make a short, quick jab toward the target. Bring the
+  controller back before the next jab. Keep clear of nearby objects and
+  people. A full swing is unnecessary. Hits deal up to 42 damage within
+  2.1 m, with a left-hand pulse and a visible impact. Recovery takes 0.4 s.
+  Grappling, climbing and casting take priority over a jab.
+  With Fang equipped, make a short sideways or downward sweep in front
+  of you with the right controller. Point the blade toward your target.
+  The right trigger still works with gestures disabled.
+
 OVERSLOP requests independent Frame D-pad directions and the X-only binding
 from the OpenXR host. B and Y remain unassigned.
 On Touch, left X opens the pause menu and right B takes the place of Frame X.
@@ -229,7 +247,7 @@ its own rounds when you switch.
 | Solar Flare | 10 | Explodes and sets nearby enemies on fire |
 | Void Prism | 8 | Pierces and freezes up to two targets |
 | Wildfire | 4 | Ignites enemies in a wide fan |
-| Fang | — | Sweeps nearby enemies on a trigger pull |
+| Fang | — | Sweep with the right controller or pull the trigger |
 | Breacher-12 | 6 | Heavy impact with a shockwave |
 | Yellowjacket | 24 | Rapid fire |
 
@@ -328,6 +346,10 @@ The Windows Vulkan check renders two 960 x 960 views with 64 mm between eyes.
 It moves the head 15 cm to the right and renders again with the same GPU
 resources. The fence edge must move left in both comparisons. Inspect
 `vr/target/debug/{basin,lean}-{0,1}.png` for the latest results.
+The punch sequence checks a tracked jab during a reload, from 100 to 58 HP
+without firing. Motion tests cover 90 and 120 Hz traversal, tracking loss,
+slow reaches, repeat prevention and a Crosswind knockout.
+
 The same run renders all eight weapons and a Breacher reload. Input tests
 cover held fire, reload timing and cues, retained ammunition, 90 and 120 Hz
 walking, snap turns and focus recovery.
@@ -389,7 +411,7 @@ and transfer, but excludes SteamVR, OBS and streaming.
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
-The spectator gallery shows nine 16:9 captures from the desktop camera.
+The spectator gallery shows ten 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the

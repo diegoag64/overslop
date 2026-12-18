@@ -66,7 +66,7 @@ impl Snapshot {
             tick: basin.player.tick,
             body: basin.player.body,
             view,
-            combat: basin.player.combat.clone(),
+            combat: basin.player.display_combat().into_owned(),
             menu: basin.menu.clone(),
             key: basin.key,
         }

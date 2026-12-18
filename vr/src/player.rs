@@ -1,10 +1,16 @@
+mod melee;
 mod practice;
+mod smoothing;
 use super::controls::{Controls, DODGE, JUMP, NEXT, PREV, RELOAD, SLIDE, SPRINT};
 use host::input::{XrButton, XrInput};
 use rogue_shooter_exact::motion::{Cast, Control, Motion};
 
 #[derive(Default)]
 pub struct Player {
+    history: smoothing::History,
+    jab: melee::Jab,
+    sweep: melee::Sweep,
+    pub disable_melee: bool,
     pub feedback: super::feedback::Feedback,
     pub combat: super::combat::Combat,
     start_ready: bool,
@@ -87,6 +93,9 @@ impl Player {
         }
     }
     fn cancel(&mut self) {
+        self.history.reset();
+        self.jab.reset();
+        self.sweep.reset();
         self.cancel_hook();
         self.combat.cancel();
         self.start_ready = false;
@@ -117,6 +126,9 @@ impl Player {
     // Pausing is different from losing tracking. Freeze the simulation in
     // place, including momentum and tether, and consume menu button edges.
     pub fn paused(&mut self, input: &XrInput, epoch: u64, now: i64) -> View {
+        self.history.reset();
+        self.jab.reset();
+        self.sweep.reset();
         self.feedback.clear();
         self.last = Some((epoch, now));
         if input.head_tracked && self.anchor.map(|a| a.0) != Some(input.recenters) {
@@ -159,6 +171,9 @@ impl Player {
             if !self.combat.choosing || reset || last.is_none_or(|(e, _)| e != epoch) {
                 self.board.place(input);
             }
+            self.history.reset();
+            self.jab.reset();
+            self.sweep.reset();
             self.start_ready = tracked && !start;
             self.fire_ready = false;
             self.hook_ready = false;
@@ -203,6 +218,7 @@ impl Player {
                 self.yaw = (self.yaw + angle) % std::f32::consts::TAU;
             }
         }
+        self.sample_jab(input, now, anchor, active && actions.turn == 0.);
         if self.combat.practice.is_some() {
             return self.update_practice(input, active, elapsed, actions, anchor);
         }
@@ -246,6 +262,16 @@ impl Player {
             self.start_ready = false;
             self.fire_ready = false;
         }
+        shoot |= self.sweep.sample(
+            input,
+            now,
+            tracked
+                && actions.turn == 0.
+                && !self.disable_melee
+                && self.combat.arsenal.id() == rogue_shooter_exact::arsenal::FANG
+                && (!self.combat.started || self.combat.health > 0)
+                && !right.down(XrButton::Trigger),
+        );
         let view = self.view(anchor, right, tracked);
         if shoot {
             self.combat.aim(&view);
@@ -315,10 +341,19 @@ impl Player {
                     -s * forward.x - c * forward.z,
                     forward.y,
                 ];
-                self.combat
-                    .step_in_view(&self.body, head, look, &mut self.feedback);
+                self.history.capture(&self.body, &self.combat, None);
+                self.combat.step_in_view(
+                    &self.body,
+                    head,
+                    look,
+                    self.jab.pending.take(),
+                    &mut self.feedback,
+                );
                 if let Some(body) = self.combat.transfer.take() {
                     self.body = body;
+                    self.history.reset();
+                    self.jab.reset();
+                    self.sweep.reset();
                     self.cancel_hook();
                     continue;
                 }
@@ -462,6 +497,94 @@ impl Player {
             left: None,
             weapon: tracked.then_some(arsenal.id()),
         }
+    }
+}
+
+#[cfg(test)]
+mod melee_tests {
+    use super::*;
+    use exact_game_core::math::Vec3;
+    use rogue_shooter_exact::crosswind::{Difficulty, Mode, COUNTDOWN};
+
+    fn jab(p: &mut Player, interrupted: bool) -> usize {
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for h in &mut input.hands {
+            h.active = true;
+            h.tracked = true;
+        }
+        let mut hits = 0;
+        for i in 0..24 {
+            let hand = &mut input.hands[0];
+            hand.grip.position = Vec3::new(
+                -0.16,
+                -0.23,
+                -0.22 - 0.026 * ((i - 4i64).clamp(0, 11) as f32),
+            );
+            hand.tracked = !interrupted || (i < 6 || i > 14);
+            p.update(&input, true, 1, i * 11_111_111);
+            if p.feedback.sounds.iter().any(|s| s.name == "knock") {
+                hits += 1;
+                assert!(p.feedback.pulses[0].unwrap().strength > 0.45);
+            }
+        }
+        hits
+    }
+
+    #[test]
+    fn physical_punch_respects_teams_and_spawn_protection() {
+        for seat in [1, 2] {
+            let mut p = Player::practice(Mode::Teams, Difficulty::Standard);
+            let m = &mut p.combat.practice.as_mut().unwrap().live;
+            m.tick = COUNTDOWN;
+            m.players[seat].pawn.pos = m.players[0].pawn.pos + Vec3::new(-0.16, 1.1, 0.);
+            m.players[seat].shield = if seat == 1 { 75 } else { 0 };
+            assert_eq!(jab(&mut p, false), 0);
+            assert_eq!(
+                p.combat.practice.as_ref().unwrap().live.players[seat].hp,
+                100
+            );
+        }
+    }
+
+    #[test]
+    fn physical_punch_during_reload_requires_uninterrupted_tracking() {
+        for interrupted in [true, false] {
+            let mut p = Player::default();
+            p.combat.start(&p.body);
+            p.combat.horde = Default::default();
+            p.combat.reload = 12;
+            let b = &mut p.combat.horde.bots[0];
+            b.kind = 2;
+            b.x = p.body.x - 0.16;
+            b.y = p.body.y + 1.35;
+            b.z = p.body.eye() - 1.;
+            b.hp = 100;
+            b.max_hp = 100;
+            assert_eq!(jab(&mut p, interrupted), usize::from(!interrupted));
+            assert_eq!(
+                p.combat.horde.bots[0].hp,
+                if interrupted { 100 } else { 58 }
+            );
+            assert!(p.combat.reload > 12);
+            assert_eq!(p.combat.shots, 0);
+        }
+    }
+
+    #[test]
+    fn physical_punch_in_local_practice_can_score_without_ammo() {
+        let mut p = Player::practice(Mode::Teams, Difficulty::Standard);
+        let m = &mut p.combat.practice.as_mut().unwrap().live;
+        m.tick = COUNTDOWN;
+        m.players[1].pawn.pos = m.players[0].pawn.pos + Vec3::new(-0.16, 1.1, 0.);
+        m.players[1].hp = 40;
+        assert_eq!(jab(&mut p, false), 1);
+        let m = &p.combat.practice.as_ref().unwrap().live;
+        assert_eq!(m.score(0), 1);
+        assert_eq!(m.players[0].ammo, [24, 16]);
+        assert_eq!(m.players[0].shots, 0);
     }
 }
 

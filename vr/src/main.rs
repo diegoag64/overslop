@@ -133,6 +133,9 @@ impl Basin {
                 self.player.combat.start(&self.player.body);
             }
         }
+        self.player.disable_melee = !self.menu.motion.melee;
+        self.player
+            .smoothing(self.menu.motion.smooth, pair.period.as_nanos());
         self.player.controls.bindings = self.menu.bindings;
         if pair.focused
             && !self.menu.open
@@ -198,9 +201,11 @@ impl Basin {
                 self.player.feedback.pulse(0, 0.65, 48);
             }
         }
+        self.player.smooth_view(&mut view);
+        let display = self.player.display_combat();
         let cameras = pair.cameras(0.045)?;
         self.scene.populate(
-            self.player.combat.practice.as_ref().map(|p| &p.live),
+            display.practice.as_ref().map(|p| &p.live),
             self.player.tick,
             &self.player.body,
             view.origin,
@@ -208,14 +213,14 @@ impl Basin {
             self.menu.quality.0[1],
             tm,
         );
-        let mut combat = self.player.combat.paint();
+        let mut combat = display.paint();
         // Preview the actual colours even if the player opened the menu
         // mid-hit or after a defeat. The simulation stays untouched.
         if self.pause.open || self.player.combat.choosing {
             combat.data[..16].fill(0);
         }
         self.scene.fx = effects::instances(
-            &self.player.combat,
+            &display,
             &combat,
             &view,
             &pair.input,
@@ -228,7 +233,7 @@ impl Basin {
                 self.key,
                 cameras[i],
                 &view,
-                (&self.player.combat, &combat.data),
+                (&display, &combat.data),
                 &self.menu,
                 head,
                 tm,

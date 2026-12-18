@@ -284,7 +284,18 @@ impl Match {
     ) -> Option<(usize, Vec3)> {
         let p = self.players[i];
         let (eye, dir) = ray.unwrap_or_else(|| (p.pawn.eye(), p.pawn.aim()));
-        let mut distance = (p.target - eye).length();
+        let distance = (p.target - eye).length();
+        self.contact_along(i, view, eye, dir, distance)
+    }
+
+    fn contact_along(
+        &self,
+        i: usize,
+        view: Option<&Sight>,
+        eye: Vec3,
+        dir: Vec3,
+        mut distance: f32,
+    ) -> Option<(usize, Vec3)> {
         let mut hit = None;
         let view = view.filter(|v| v.recent(self.tick));
         for (j, q) in self.roster().iter().enumerate() {
@@ -351,7 +362,7 @@ impl Match {
     /// Only the opponents' positions are historical. Movement, the shooter's
     /// aim, occlusion and damage are resolved once, on this tick.
     pub fn step_seen(&mut self, inputs: [Controls; MAX], views: [Option<&Sight>; MAX]) {
-        self.resolve(inputs, views, None)
+        self.resolve(inputs, views, None, None);
     }
 
     // Only the local VR practice seat can supply a tracked barrel. Online
@@ -361,9 +372,10 @@ impl Match {
         inputs: [Controls; MAX],
         views: [Option<&Sight>; MAX],
         barrel: Option<(Vec3, Vec3)>,
-    ) {
+        punch: Option<crate::punch::Strike>,
+    ) -> Option<crate::punch::Contact> {
         if self.winner.is_some() {
-            return;
+            return None;
         }
         self.tick += 1;
         let mut fired = [false; MAX];
@@ -393,7 +405,7 @@ impl Match {
             }
         }
         if self.tick <= COUNTDOWN {
-            return;
+            return None;
         }
 
         // Resolve a contested heal by distance, independent of network arrival.
@@ -432,6 +444,15 @@ impl Match {
                 None
             }
         });
+        let fist = punch.and_then(|strike| {
+            let me = self.players[0];
+            if !me.active() || me.pawn.hook.is_some() || !map::clear(me.pawn.eye(), strike.origin) {
+                return None;
+            }
+            self.players[0].shield = 0;
+            let range = map::trace(strike.origin, strike.dir, strike.reach);
+            self.contact_along(0, None, strike.origin, strike.dir, range)
+        });
         for (i, contact) in contacts.into_iter().enumerate() {
             let Some((j, point)) = contact else {
                 continue;
@@ -441,27 +462,42 @@ impl Match {
             // At 100 HP, twelve hits at 7 ticks or six at 19 leave
             // 77 or 95 ticks to react after the first hit.
             let damage = if self.players[i].alt { 18 } else { 9 };
-            let q = &mut self.players[j];
-            if !q.active() {
-                continue;
-            }
-            q.hp = q.hp.saturating_sub(damage);
-            q.hurt = 0;
-            q.last_from = i as u8;
-            if q.hp == 0 {
-                q.deaths += 1;
-                q.respawn = RESPAWN;
-                q.pawn.hook = None;
-                q.pawn.vel = Vec3::ZERO;
-                self.players[i].kills += 1;
-                self.feed.rotate_right(1);
-                self.feed[0] = Tag {
-                    tick: self.tick,
-                    killer: i as u8,
-                    victim: j as u8,
-                };
-            }
+            self.damage(i, j, damage);
         }
+        let impact = fist.and_then(|(j, pos)| {
+            let taken = self.damage(0, j, crate::punch::DAMAGE as u8);
+            (taken != 0).then_some(crate::punch::Contact {
+                pos: [pos.x, pos.y, pos.z],
+                taken: taken.into(),
+                ko: !self.players[j].active(),
+            })
+        });
         self.standings();
+        impact
+    }
+
+    fn damage(&mut self, i: usize, j: usize, damage: u8) -> u8 {
+        let q = &mut self.players[j];
+        if !q.active() {
+            return 0;
+        }
+        let taken = q.hp.min(damage);
+        q.hp -= taken;
+        q.hurt = 0;
+        q.last_from = i as u8;
+        if q.hp == 0 {
+            q.deaths += 1;
+            q.respawn = RESPAWN;
+            q.pawn.hook = None;
+            q.pawn.vel = Vec3::ZERO;
+            self.players[i].kills += 1;
+            self.feed.rotate_right(1);
+            self.feed[0] = Tag {
+                tick: self.tick,
+                killer: i as u8,
+                victim: j as u8,
+            };
+        }
+        taken
     }
 }

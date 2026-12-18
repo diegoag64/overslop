@@ -103,6 +103,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "crosswind-scores",
         "crosswind-ffa",
         "crosswind-finish",
+        "punch-ready",
+        "punch-impact",
+        "punch-follow",
+        "melee-fang",
     ]
     .into_iter()
     .enumerate()
@@ -588,8 +592,29 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label.starts_with("crosswind-") {
             crosswind_pose(basin, &mut pair, label)?;
         }
+        if label.starts_with("punch-") || label == "melee-fang" {
+            melee_pose(basin, &mut pair, label)?;
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if label.starts_with("punch-") {
+            let c = &basin.player.combat;
+            let expect = if label == "punch-ready" { 100 } else { 58 };
+            if c.horde.bots[0].hp != expect || c.reload == 0 || c.shots != 0 {
+                return Err(format!(
+                    "unexpected {label} result. fix: check left-hand contacts during reload"
+                )
+                .into());
+            }
+        }
+        if label == "melee-fang"
+            && (basin.player.combat.shots != 1 || basin.player.combat.horde.bots[0].hp >= 100)
+        {
+            return Err(
+                "Fang sweep missed or repeated. fix: check right-hand movement and sweep contact"
+                    .into(),
+            );
+        }
         if label == "crosswind-duel" && basin.player.combat.hit_age != 0 {
             return Err("tracked shot missed the practice courier. fix: check muzzle alignment and match contacts".into());
         }
@@ -626,6 +651,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 | "map-pin"
                 | "map-route"
                 | "crosswind-duel"
+                | "punch-impact"
         ) {
             let shot = spectator::Snapshot::capture(basin, &pair);
             let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
@@ -817,6 +843,8 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if extra.is_none()
             && !label.starts_with("solo-")
             && !label.starts_with("crosswind-")
+            && !label.starts_with("punch-")
+            && label != "melee-fang"
             && !label.starts_with("combo-")
             && !label.starts_with("map-")
             && !label.starts_with("pause")
@@ -1042,6 +1070,94 @@ pub fn run(basin: &mut Basin) -> Result<()> {
     let messages = gpu.close_with_validation_messages()?;
     if !messages.is_empty() {
         return Err(format!("{messages:?}; fix: resolve Vulkan validation messages").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn smooth_locomotion_between_ticks_keeps_tracking_live() {
+    let mut b = Basin::free_roam().unwrap();
+    let mut pair = synthetic();
+    for h in &mut pair.input.hands {
+        h.active = true;
+        h.tracked = true;
+    }
+    for hz in [90i64, 120] {
+        b.player = Default::default();
+        pair.period = xr::Duration::from_nanos(1_000_000_000 / hz);
+        let mut last = 0.;
+        for i in 0..=hz {
+            pair.time = xr::Time::from_nanos(i * 1_000_000_000 / hz);
+            pair.input.hands[0].stick.y = if i == 0 { 0. } else { 1. };
+            pair.input.hands[1].grip.position.x = i as f32 * 0.001;
+            b.frames(&pair, false).unwrap();
+            let view = b.last_view.unwrap().0;
+            assert_eq!(view.gun[3][0], pair.input.hands[1].grip.position.x);
+            if i > hz / 2 {
+                assert!(
+                    ((view.origin[1] - last) * hz as f32 - 2.52).abs() < 0.1,
+                    "{hz} Hz repeats or skips a position"
+                );
+            }
+            last = view.origin[1];
+        }
+        assert_eq!(b.player.tick, 60);
+    }
+}
+
+fn melee_pose(b: &mut Basin, pair: &mut StereoFrame, label: &str) -> Result<()> {
+    use exact_game_core::math::Vec3;
+    let submissions = pair.submissions;
+    *pair = synthetic();
+    pair.submissions = submissions;
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    pair.input.hands[1].grip.position = Vec3::new(0.26, -0.23, -0.46);
+    let fang = label == "melee-fang";
+    let frames = match label {
+        "punch-ready" | "melee-fang" => {
+            b.pause = Default::default();
+            b.player = Default::default();
+            let p = &mut b.player;
+            p.combat.arsenal.select(if fang {
+                rogue_shooter_exact::arsenal::FANG
+            } else {
+                0
+            });
+            p.combat.start(&p.body);
+            p.combat.horde = Default::default();
+            p.combat.round_age = 50;
+            if !fang {
+                p.combat.reload = 20;
+            }
+            let bot = &mut p.combat.horde.bots[0];
+            bot.kind = 2;
+            bot.hp = 100;
+            bot.max_hp = 100;
+            bot.x = p.body.x - 0.15;
+            bot.y = p.body.y + 1.92;
+            bot.z = p.body.z;
+            bot.yaw = std::f32::consts::PI;
+            0..=if fang { 13 } else { 4 }
+        }
+        "punch-impact" => 5..=12,
+        _ => 13..=21,
+    };
+    let last = *frames.end();
+    for i in frames {
+        pair.time = xr::Time::from_nanos(b.previous.unwrap_or_default() + 11_111_111);
+        let d = (i as f32 - 4.).clamp(0., 11.) - (i as f32 - 15.).max(0.);
+        if fang {
+            pair.input.hands[0].grip.position = Vec3::new(-0.29, -0.42, -0.23);
+            pair.input.hands[1].grip.position.x = 0.37 - 0.027 * d;
+        } else {
+            pair.input.hands[0].grip.position = Vec3::new(-0.19, -0.17, -0.26 - 0.027 * d);
+        }
+        if i < last {
+            b.frames(pair, true)?;
+        }
     }
     Ok(())
 }

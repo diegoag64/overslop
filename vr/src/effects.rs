@@ -14,7 +14,10 @@ const ZERO: Point = [0.; 3];
 pub const CAPACITY: usize = 8192;
 
 #[derive(Default, Clone)]
-pub struct Effects(Vec<Shot>);
+pub struct Effects {
+    shots: Vec<Shot>,
+    punches: Vec<(u8, Contact)>,
+}
 #[derive(Clone)]
 struct Shot {
     start: Point,
@@ -64,7 +67,7 @@ impl Effects {
                 },
             });
         }
-        self.0.push(Shot {
+        self.shots.push(Shot {
             start,
             end,
             dir,
@@ -75,8 +78,22 @@ impl Effects {
             contacts,
         });
     }
+    pub fn punch(&mut self, h: vr::PunchContact) {
+        self.punches.push((
+            0,
+            Contact {
+                pos: h.pos,
+                damage: h.taken,
+                kind: if h.ko { 2. } else { 1. },
+            },
+        ));
+    }
     pub fn advance(&mut self) {
-        self.0.retain_mut(|e| {
+        self.punches.retain_mut(|(age, _)| {
+            *age += 1;
+            *age < 33
+        });
+        self.shots.retain_mut(|e| {
             e.age += 1;
             e.age < 33
         });
@@ -130,7 +147,7 @@ impl Effects {
             });
         }
         let end = splash.unwrap_or(stop);
-        self.0.push(Shot {
+        self.shots.push(Shot {
             start,
             end,
             dir,
@@ -249,6 +266,25 @@ impl Batch {
             x += w;
         }
     }
+    fn contact(&mut self, hit: &Contact, age: f32, element: f32) {
+        if age < if hit.kind == 2. { 33. } else { 19. } {
+            for i in (0..28).rev() {
+                self.push(
+                    301.,
+                    hit.pos,
+                    age,
+                    [hit.kind, hit.damage as f32, element],
+                    [i as f32, 0., 0.],
+                );
+            }
+        }
+        if age < 27. && hit.damage > 0 {
+            self.label(hit.pos, age, &format!("+{}", hit.damage), false);
+            if hit.kind == 2. {
+                self.label(hit.pos, age, "KO!", true);
+            }
+        }
+    }
     fn shot(&mut self, shot: &Shot) {
         let age = shot.age as f32;
         let arc = shot.element == 1.;
@@ -359,23 +395,7 @@ impl Batch {
             }
         }
         for hit in &shot.contacts {
-            if age < if hit.kind == 2. { 33. } else { 19. } {
-                for i in (0..28).rev() {
-                    self.push(
-                        301.,
-                        hit.pos,
-                        age,
-                        [hit.kind, hit.damage as f32, shot.element],
-                        [i as f32, 0., 0.],
-                    );
-                }
-            }
-            if age < 27. && hit.damage > 0 {
-                self.label(hit.pos, age, &format!("+{}", hit.damage), false);
-                if hit.kind == 2. {
-                    self.label(hit.pos, age, "KO!", true);
-                }
-            }
+            self.contact(hit, age, shot.element);
         }
         if !arc && id != FANG && age < 16. {
             for i in 0..3 {
@@ -505,7 +525,10 @@ pub fn instances(
             }
         }
     }
-    for shot in &combat.effects.0 {
+    for (age, hit) in &combat.effects.punches {
+        out.contact(hit, *age as f32, 0.);
+    }
+    for shot in &combat.effects.shots {
         out.shot(shot);
     }
     if let Some(hook) = view.hook.as_ref().filter(|_| !menu) {
@@ -545,9 +568,15 @@ pub fn instances(
         }
     }
     let casting = view.hook.as_ref().is_some_and(|hook| hook.extension > 0.);
+    // Keep the wrist display out of the hit burst during the follow-through.
+    let striking = combat
+        .effects
+        .punches
+        .last()
+        .is_some_and(|(age, _)| *age < 14);
     if let Some(hand) = view
         .left
-        .filter(|_| !menu && (combat.running() || waypoint.is_some()))
+        .filter(|_| !menu && !striking && (combat.running() || waypoint.is_some()))
     {
         let [a, b, d, _] = hand[3];
         let mut wrist = basin(a, b, d);
@@ -702,7 +731,7 @@ mod tests {
         let pos = trace.impacts[0].1;
         let mut effects = Effects::default();
         effects.shot(eye, dir, 1, trace, &before, &h.bots);
-        let contacts = &effects.0[0].contacts;
+        let contacts = &effects.shots[0].contacts;
         assert_eq!(contacts.len(), 2);
         assert_eq!(
             (contacts[0].damage, contacts[0].kind, contacts[0].pos),
@@ -715,9 +744,9 @@ mod tests {
         for _ in 0..32 {
             effects.advance();
         }
-        assert_eq!(effects.0[0].contacts[0].pos, pos);
+        assert_eq!(effects.shots[0].contacts[0].pos, pos);
         effects.advance();
-        assert!(effects.0.is_empty());
+        assert!(effects.shots.is_empty());
     }
     #[test]
     fn shot_stops_at_the_first_water_surface() {
@@ -728,8 +757,8 @@ mod tests {
         let trace =
             vr::Arsenal::default().resolve(&mut Horde::default(), Motion::default(), start, dir);
         effects.shot(start, dir, 4, trace, &[], &[]);
-        assert_eq!(effects.0[0].end, [-14., 14., h]);
-        assert_eq!(effects.0[0].contacts[0].kind, 3.);
+        assert_eq!(effects.shots[0].end, [-14., 14., h]);
+        assert_eq!(effects.shots[0].contacts[0].kind, 3.);
         assert!(vr::splash(start, [0., 0., -1.], [-14., 14., h + 1.]).is_none());
     }
 }

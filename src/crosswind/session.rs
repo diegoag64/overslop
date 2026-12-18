@@ -323,15 +323,16 @@ pub struct PracticeInput {
     pub fire: Option<(exact_game_core::math::Vec3, exact_game_core::math::Vec3)>,
     pub grapple: Option<(exact_game_core::math::Vec3, exact_game_core::math::Vec3)>,
     pub attach: bool,
+    pub punch: Option<crate::punch::Strike>,
 }
 
 #[cfg(feature = "vr")]
 impl Session {
-    pub fn practice_tick(&mut self, input: PracticeInput) {
+    pub fn practice_tick(&mut self, input: PracticeInput) -> Option<crate::punch::Contact> {
         assert!(self.local() && self.slot == 0);
         let m = &mut self.live;
         if m.winner.is_some() {
-            return;
+            return None;
         }
         let mut pad = crate::controls::Pad::default();
         pad.movement = input.movement;
@@ -375,7 +376,10 @@ impl Session {
                 self.pilots[i].input_at(m, i, self.difficulty)
             }
         });
-        m.resolve(controls, [None; MAX], barrel);
+        let punch = input
+            .punch
+            .filter(|_| m.players[0].active() && input.grapple.is_none());
+        m.resolve(controls, [None; MAX], barrel, punch)
     }
 }
 

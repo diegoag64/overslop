@@ -52,8 +52,8 @@ const images = lines.map(s => basename(s)).filter(s => /^[a-z0-9-]+-[01]\.png$/.
 const spectator = lines.map(s => basename(s)).filter(s => /^spectator-[a-z-]+\.png$/.test(s));
 const resize = lines.find(s => s.startsWith("Spectator half-size mean linear error "));
 if (!resize) throw Error("Missing preview check; fix: inspect the half-size spectator frame");
-if (spectator.length !== 9)
-  throw Error("Incomplete spectator gallery; fix: inspect all nine desktop camera poses");
+if (spectator.length !== 10)
+  throw Error("Incomplete spectator gallery; fix: inspect all ten desktop camera poses");
 for (const name of spectator) copyFileSync(join(target, "debug", name), join(out, name));
 const poses = [...new Set(images.map(name => name.slice(0,-6)))];
 if (!poses.length || images.length !== poses.length * 2)
@@ -118,6 +118,7 @@ add("PCVR spectator", [
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["Physical melee", "punch-ready punch-impact punch-follow melee-fang", "A tracked left jab lands once during a Yellowjacket reload. The target loses 42 HP and the gun keeps reloading. A separate right-hand sweep with Fang hits once without a trigger press."],
   ["Crosswind Practice", "crosswind-menu crosswind-countdown crosswind-teams crosswind-duel crosswind-scores crosswind-ffa crosswind-finish", "Choose a mode, enter the harbor, fire a tracked shot at a staged courier and check standings. A separate local Free for All runs to completion with seven bots."],
   ["Solo progression", "solo-title solo-roam solo-ready solo-arsenal solo-dpad solo-owned solo-results solo-retry", "Highlight Free Roam with the D-pad, then start solo with the pointer. Select Arc Comet with the D-pad, buy with A and retry at another crossroad after a simulated defeat."],
   ["OVERSLOP", "combo-links combo-active combo-wave", "The wrist meter fills on a slide and running jump. A dodge activates four seconds of OVERSLOP. The next KO sends an electric wave across the ground."],

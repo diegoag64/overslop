@@ -60,6 +60,39 @@ const MIX_LABELS: [&str; 3] = ["Effects", "Music", "Haptics"];
 const LEVELS: [&str; 5] = ["Off", "25%", "50%", "75%", "100%"];
 const DEFAULT_MIX: [u8; 3] = [3, 2, 3];
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionOptions {
+    pub smooth: bool,
+    pub melee: bool,
+}
+impl Default for MotionOptions {
+    fn default() -> Self {
+        Self {
+            smooth: true,
+            melee: true,
+        }
+    }
+}
+impl MotionOptions {
+    fn bits(self) -> u8 {
+        u8::from(self.smooth) | (u8::from(self.melee) << 1)
+    }
+    fn unpack(data: &[u8]) -> Option<(&[u8], Self)> {
+        if data.len() == 10 + ACTIONS.len() + 2 {
+            let (&bits, old) = data.split_last()?;
+            (bits <= 3).then_some((
+                old,
+                Self {
+                    smooth: bits & 1 != 0,
+                    melee: bits & 2 != 0,
+                },
+            ))
+        } else {
+            Some((data, Self::default()))
+        }
+    }
+}
+
 // Preserve the six graphics bytes in existing installs. Preset changes
 // never touch the independent effects, music and vibration levels.
 fn decode(data: &[u8]) -> Option<(Quality, [u8; 3], bool, Bindings, bool)> {
@@ -90,6 +123,8 @@ fn decode(data: &[u8]) -> Option<(Quality, [u8; 3], bool, Bindings, bool)> {
 }
 #[derive(Clone)]
 pub struct Menu {
+    pub motion: MotionOptions,
+    saved_motion: MotionOptions,
     pub spectator: bool,
     saved_spectator: bool,
     pub frame: bool,
@@ -117,11 +152,17 @@ impl Menu {
             .then(|| std::env::var_os("LOCALAPPDATA"))
             .flatten()
             .map(|dir| PathBuf::from(dir).join("Overslop/pcvr-v1.bin"));
-        let (stored, levels, gloves, bindings, spectator) = file
+        let ((stored, levels, gloves, bindings, spectator), motion) = file
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
-            .and_then(|d| decode(&d))
-            .unwrap_or((PRESETS[2], DEFAULT_MIX, false, Bindings::default(), false));
+            .and_then(|d| {
+                let (data, motion) = MotionOptions::unpack(&d)?;
+                Some((decode(data)?, motion))
+            })
+            .unwrap_or((
+                (PRESETS[2], DEFAULT_MIX, false, Bindings::default(), false),
+                MotionOptions::default(),
+            ));
         let quality = if let Some(name) = preset {
             PRESETS[NAMES
                 .iter()
@@ -132,6 +173,8 @@ impl Menu {
         };
         println!("PCVR graphics: {}", quality.name());
         Ok(Self {
+            motion,
+            saved_motion: motion,
             bindings,
             spectator,
             saved_spectator: spectator,
@@ -170,6 +213,7 @@ impl Menu {
         self.open = true;
         self.controls = false;
         self.row = 0;
+        self.saved_motion = self.motion;
         self.saved = self.quality;
         self.saved_levels = self.levels;
         self.saved_gloves = self.gloves;
@@ -198,6 +242,7 @@ impl Menu {
         self.held = toggle || save || undo;
         if press && self.open {
             if undo {
+                self.motion = self.saved_motion;
                 self.quality = self.saved;
                 self.levels = self.saved_levels;
                 self.gloves = self.saved_gloves;
@@ -212,7 +257,7 @@ impl Menu {
                             &self.levels,
                             &[u8::from(self.gloves)],
                             self.bindings.bytes(),
-                            &[u8::from(self.spectator)],
+                            &[u8::from(self.spectator), self.motion.bits()],
                         ]
                         .concat(),
                     )
@@ -254,14 +299,18 @@ impl Menu {
                 if y.abs() > x.abs() {
                     self.row_bindings = self.bindings;
                     let rows = if self.controls {
-                        ACTIONS.len() + 1
+                        ACTIONS.len() + 3
                     } else {
                         MIX_START + MIX_LABELS.len()
                     };
                     self.row =
                         (self.row as i32 - y.signum() as i32).rem_euclid(rows as i32) as usize;
                 } else if self.controls {
-                    if self.row == ACTIONS.len() {
+                    if self.row == ACTIONS.len() + 2 {
+                        self.motion.melee = !self.motion.melee;
+                    } else if self.row == ACTIONS.len() + 1 {
+                        self.motion.smooth = !self.motion.smooth;
+                    } else if self.row == ACTIONS.len() {
                         self.bindings = Bindings::default();
                     } else {
                         self.bindings
@@ -306,7 +355,10 @@ impl Menu {
             green,
         );
         let rows: Vec<_> = if self.controls {
-            ACTIONS.into_iter().chain(["Reset bindings"]).collect()
+            ACTIONS
+                .into_iter()
+                .chain(["Reset bindings", "Motion smoothing", "Physical melee"])
+                .collect()
         } else {
             LABELS
                 .into_iter()
@@ -316,7 +368,7 @@ impl Menu {
         };
         for (i, label) in rows.into_iter().enumerate() {
             let y = if self.controls {
-                73 + i * 53
+                62 + i * 44
             } else {
                 66 + i * 50
             };
@@ -326,12 +378,18 @@ impl Menu {
                 38,
                 y,
                 948,
-                if self.controls { 50 } else { 48 },
+                if self.controls { 42 } else { 48 },
                 if selected { gold } else { [35, 47, 76, 255] },
             );
             canvas.text(64, y, label, if selected { ink } else { white });
             let value = if self.controls {
-                if i == ACTIONS.len() {
+                if i > ACTIONS.len() {
+                    if [self.motion.smooth, self.motion.melee][i - ACTIONS.len() - 1] {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                } else if i == ACTIONS.len() {
                     "Default"
                 } else {
                     self.bindings.name(i, self.frame)
@@ -502,6 +560,47 @@ mod tests {
         assert!(!menu.open && !menu.gloves);
     }
     #[test]
+    fn controls_page_saves_or_cancels_motion_options_together() {
+        let mut menu = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for h in &mut input.hands {
+            h.active = true;
+            h.tracked = true;
+        }
+        for save in [false, true] {
+            menu.begin();
+            input.hands[1].buttons = 0;
+            menu.update(&input, true);
+            input.hands[0].buttons = Button::DpadUp.bit();
+            menu.update(&input, true);
+            input.hands[0].buttons = 0;
+            assert!(menu.controls);
+            for _ in 0..2 {
+                menu.update(&input, true);
+                input.hands[0].stick.y = 1.;
+                menu.update(&input, true);
+                input.hands[0].stick.y = 0.;
+                menu.update(&input, true);
+                input.hands[0].stick.x = 1.;
+                menu.update(&input, true);
+                input.hands[0].stick.x = 0.;
+            }
+            assert_eq!(menu.motion.bits(), 0);
+            input.hands[1].buttons = if save {
+                Button::Primary
+            } else {
+                Button::Secondary
+            }
+            .bit();
+            menu.update(&input, true);
+            assert!(!menu.open);
+            assert_eq!(menu.motion.bits(), if save { 0 } else { 3 });
+        }
+    }
+    #[test]
     fn edit_once_per_deflection_and_cancel_after_focus_loss() {
         let mut menu = Menu::load(false, None).unwrap();
         let mut input = XrInput {
@@ -552,6 +651,31 @@ mod tests {
         assert!(!menu.open);
         assert_eq!(menu.quality.0[0], 0);
         assert_eq!(menu.quality.name(), "custom");
+    }
+    #[test]
+    fn motion_options_upgrade_existing_saves() {
+        let old = [
+            &PRESETS[3].0[..],
+            &DEFAULT_MIX,
+            &[1],
+            Bindings::default().bytes(),
+            &[1],
+        ]
+        .concat();
+        assert_eq!(
+            MotionOptions::unpack(&old),
+            Some((old.as_slice(), MotionOptions::default()))
+        );
+        for bits in 0..=4 {
+            let data = [old.as_slice(), &[bits]].concat();
+            if bits == 4 {
+                assert!(MotionOptions::unpack(&data).is_none());
+                continue;
+            }
+            let (base, flags) = MotionOptions::unpack(&data).unwrap();
+            assert_eq!(flags.bits(), bits);
+            assert_eq!(decode(base), decode(&old));
+        }
     }
     #[test]
     fn spectator_setting_keeps_previous_bindings() {

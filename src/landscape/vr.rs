@@ -4,6 +4,7 @@ pub use crate::grapple::vr_grip;
 pub use crate::hud::pause::{MapTarget, PausePage, PauseSheet};
 pub use crate::hud::vr_drive;
 pub use crate::hud::{arena_overlay, shop_step, visible_head};
+pub use crate::punch::{Contact as PunchContact, Strike};
 pub use crate::render::prints::atmosphere;
 pub use crate::render::{courier_pose, harbor, harbor_pickups};
 pub use crate::render::{enemy_palette, gloves};
