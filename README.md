@@ -24,6 +24,10 @@ Open **Levels** in a WebGPU browser. Choose **Crosswind** or **The Basin**. Pres
 
 [studio-preview.json](studio-preview.json) maps the baked Crosswind asset and generated Basin snapshot to the two preview worlds. Studio sets `EXACT_STUDIO_PREVIEW=1` only for the trusted preview build. The native schema example writes `target/levels/basin.exactlevel` and registers `studio.camera`. The WebAssembly entry point runs [the preview](src/studio.rs) without combat, sound, HUD or multiplayer. Normal builds keep the playable game.
 
+Run `./game test preview_` to exercise the camera and generate the Basin snapshot in memory. The regular host tests compile the preview schema and check the terrain survey, geometry and spawns without touching a live export. To check the example entry point directly, run `EXACT_STUDIO_PREVIEW=1 cargo check --locked --example schema`.
+
+[The EXL1 writer](src/landscape/studio/exl.rs) is vendored from VFX Studio so the game builds independently. Make format changes in Studio and run `bun tools/vfx-editor/levels/sync-exl.mjs --write ../overslop` there. The [Basin exporter](src/landscape/studio.rs) owns the BSN1 terrain and lighting data.
+
 ## Crosswind multiplayer arena
 
 [![Sol swings over the promenade toward the clock on Sun Bridge](docs/crosswind.jpg)](web/routes.webp)

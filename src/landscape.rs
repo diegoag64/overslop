@@ -17,7 +17,7 @@ mod roads;
 mod skyline;
 mod strand;
 pub(crate) mod streets;
-#[cfg(all(studio_preview, not(target_arch = "wasm32")))]
+#[cfg(all(any(studio_preview, test), not(target_arch = "wasm32")))]
 pub mod studio;
 pub(crate) mod swifts;
 mod trail;

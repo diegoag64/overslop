@@ -1,4 +1,5 @@
 //! The typed publications and messages shared by the page and the game.
+#[cfg(not(studio_preview))]
 use exact_game_web::schema::Bridge;
 #[cfg(not(studio_preview))]
 use rogue_shooter_exact::{
@@ -24,10 +25,5 @@ fn main() {
 
 #[cfg(studio_preview)]
 fn main() {
-    use rogue_shooter_exact::{studio, SEED};
-    studio::export_basin()
-        .expect("Basin export failed. fix: check the assets and target/levels permissions");
-    Bridge::new(&[])
-        .message_in(studio::CAMERA)
-        .print::<studio::Preview>(SEED);
+    rogue_shooter_exact::studio::preview_schema();
 }

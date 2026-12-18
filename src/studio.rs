@@ -2,8 +2,15 @@
 //! camera. It never starts a match, the network, or the runner simulation.
 use super::*;
 
-#[cfg(all(studio_preview, not(target_arch = "wasm32")))]
-pub use crate::landscape::studio::export_basin;
+/// The host-side preview entry point also compiles in the regular game tests.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn preview_schema() {
+    crate::landscape::studio::export_basin()
+        .expect("Basin export failed. fix: check the assets and target/levels permissions");
+    exact_game_web::schema::Bridge::new(&[])
+        .message_in(CAMERA)
+        .print::<Preview>(SEED);
+}
 
 const TOPIC: &str = "studio.camera";
 pub const CAMERA: Publication<CameraView> = Publication::named(TOPIC);

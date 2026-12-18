@@ -1,10 +1,10 @@
 //! Export the placements and terrain used by the renderer before culling.
-//! Only the native preview schema builder needs the navigation snapshot.
+//! Build the navigation snapshot on the host in previews and tests.
 mod exl;
 use self::exl::{Level, Role, Shape, Vertex};
 use super::*;
 use exact_game_core::math::{Pose, Quat};
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{collections::HashMap, io, path::Path};
 
 const DISTRICTS: [&str; 4] = ["Oasis Falls", "Cloud-Reach", "Rust Ridge", "Titan Gate"];
 
@@ -257,7 +257,26 @@ fn label(id: usize) -> &'static str {
 }
 
 pub fn export_basin() -> io::Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/levels/basin.exactlevel");
+    exl::publish(&path, &basin_bytes()?)
+}
+
+fn basin_bytes() -> io::Result<Vec<u8>> {
     let mut level = Level::default();
+    let material = level.material(
+        "Basin paint",
+        exl::Material {
+            base: [1.; 4],
+            metallic: 0.,
+            roughness: 0.88,
+            emissive: [0.; 3],
+            alpha: exl::AlphaMode::Opaque,
+            opacity: 1.,
+            double_sided: true,
+            casts: true,
+            receives: true,
+        },
+    );
     assert_eq!(
         archive::field().count(),
         DISTANT_WALL,
@@ -266,7 +285,7 @@ pub fn export_basin() -> io::Result<()> {
     let atlas = shade();
     let (land, survey) = terrain(&atlas);
     let ground = level.shape("Terrain", land);
-    level.place("The Basin", ground, Pose::IDENTITY, Role::Solid);
+    level.place("The Basin", ground, material, Pose::IDENTITY, Role::Solid);
     let mut meshes = vec![Vec::new(); DISTANT_WALL];
     for d in scenery() {
         meshes[d.id].push(d.item);
@@ -324,13 +343,15 @@ pub fn export_basin() -> io::Result<()> {
             level.place(
                 format!("{district} · {place} · {}", i + 1),
                 mesh,
+                material,
                 pose,
                 role,
             );
         }
     }
+    let mut spawns = Vec::new();
     let mut view = |name: String, at, pitch| {
-        level.spawns.push((
+        spawns.push((
             name,
             Pose {
                 translation: up(at),
@@ -357,7 +378,8 @@ pub fn export_basin() -> io::Result<()> {
         0.18,
     );
     // Finish the full EXL1 + BSN1 file before exposing it to live reload.
-    let mut bytes = level.encode();
+    let mut bytes = level.encode(None, &[], &spawns)?;
+    drop(level);
     bytes.extend(b"BSN1");
     bytes.extend(ground.to_le_bytes());
     bytes.extend((survey.len() as u32).to_le_bytes());
@@ -394,17 +416,24 @@ pub fn export_basin() -> io::Result<()> {
         bytes.extend_from_slice(&pixel[..2]);
     }
     bytes.extend(lamps);
-    assert!(
-        bytes.len() <= 64 * 1024 * 1024,
-        "Basin exceeds 64 MiB. fix: reduce exported geometry or masks"
-    );
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/levels");
-    fs::create_dir_all(&dir)?;
-    let temp = dir.join(format!(".basin-{}.tmp", std::process::id()));
-    let result =
-        fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, dir.join("basin.exactlevel")));
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    Ok(bytes)
+}
+
+#[test]
+fn preview_exports_basin_geometry_spawns_and_terrain() {
+    // Keep the live snapshot untouched while exercising the real world builder.
+    let bytes = basin_bytes().unwrap();
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[..4], b"EXL1");
+    assert!(word(4) > 1 && word(12) > 0);
+    assert_eq!(word(8), 1);
+    assert_eq!(word(20), STARTS.len() + 2);
+    assert!(bytes.len() <= 64 * 1024 * 1024);
+    // First mesh is the terrain. Its vertex count determines the survey size.
+    let vertices = word(32 + word(28));
+    let maps = (512 * 512 + 256 * 256 + 1536 * 1536 + 1536 * 256) * 4 + 2048 * 2048 * 2;
+    let trailer = bytes.len() - maps - vertices * 12 - 12;
+    assert_eq!(&bytes[trailer..trailer + 4], b"BSN1");
+    assert_eq!(word(trailer + 4), 0);
+    assert_eq!(word(trailer + 8), vertices);
 }
