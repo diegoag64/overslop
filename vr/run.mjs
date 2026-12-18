@@ -2,8 +2,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const mode = process.argv[2];
-if (!["inspect", "build", "pcvr"].includes(mode))
-  throw Error("Unknown mode; fix: run bun vr/run.mjs inspect, build or pcvr");
+if (!["inspect", "bench", "build", "pcvr"].includes(mode))
+  throw Error("Unknown mode; fix: run bun vr/run.mjs inspect, bench, build or pcvr");
 function run(cmd, capture = false) {
   const result = Bun.spawnSync(cmd, {
     cwd: import.meta.dir,
@@ -30,10 +30,10 @@ process.env.EXACT_VULKAN_MANIFEST_SHA256 = new Bun.CryptoHasher("sha256")
 if (mode === "inspect") run(["cargo", "test", "--locked"]);
 run(["cargo", "build", "--locked"]);
 const exe = join(meta.target_directory, "debug", "overslop-vr.exe");
-if (mode !== "inspect") {
+if (mode === "build" || mode === "pcvr") {
   const sdk = meta.packages.find(p => p.name === "exact-game-quest-vulkan");
   const tools = join(dirname(sdk.manifest_path), "../../tools/pcvr.mjs");
   const { stagePcVr } = await import(pathToFileURL(tools).href);
   await stagePcVr(exe);
 }
-if (mode !== "build") run([exe, "--" + mode]);
+if (mode !== "build") run([exe, "--" + mode, ...process.argv.slice(3)]);

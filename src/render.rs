@@ -12,6 +12,8 @@ mod fall;
 mod festival;
 pub(crate) use festival::pigment;
 mod materials;
+#[cfg(feature="vr")]
+pub(crate) use materials::reduce as vr_mips;
 mod occlusion;
 mod reactions;
 mod rig;
@@ -85,6 +87,10 @@ impl Item {
     pub(crate) fn placement(self) -> (usize, [f32; 3], [f32; 3], f32) {
         let [x, y, z, yaw, w, d, h, id, ..] = self.0;
         (id as usize, [x, y, z], [w, d, h], yaw)
+    }
+    #[cfg(feature = "vr")]
+    pub(crate) fn vr_coverage(self) -> f32 {
+        1. + self.0[11]
     }
     pub(crate) fn coverage(mut self, alpha: f32) -> Self {
         self.0[11] = alpha.clamp(0., 1.) - 1.;

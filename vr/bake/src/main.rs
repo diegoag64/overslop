@@ -5,7 +5,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var_os("SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
     )?;
     let shader = exact_gpu_bake::bake_vulkan(
-        include_str!("../../src/basin.wgsl"),
+        concat!(
+            include_str!("../../src/basin.wgsl"),
+            "\n",
+            include_str!("../../src/materials.wgsl")
+        ),
         &[&layout::vertices()],
         &validator,
     )?;

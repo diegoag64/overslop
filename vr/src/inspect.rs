@@ -7,34 +7,8 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         exact_gpu_vulkan::VulkanDevice::new(Default::default())?
     };
     gpu.register_manifest(BUNDLE)?;
-    let mut pair = StereoFrame {
-        focus_epoch: 1,
-        focused: true,
-        input: Default::default(),
-        time: xr::Time::from_nanos(0),
-        period: xr::Duration::from_nanos(11_111_111),
-        display_hz: None,
-        views: [-0.032, 0.032].map(|x| {
-            let mut pose = xr::Posef::IDENTITY;
-            pose.position.x = x;
-            xr::View {
-                pose,
-                fov: xr::Fovf {
-                    angle_left: -0.75,
-                    angle_right: 0.75,
-                    angle_down: -0.75,
-                    angle_up: 0.75,
-                },
-            }
-        }),
-        sizes: [Size {
-            width: 960,
-            height: 960,
-        }; 2],
-        submissions: [SubmissionId(1), SubmissionId(2)],
-        replies: vec![],
-    };
-    pair.input.head_tracked = true;
+    let mut pair = synthetic();
+    let original = basin.menu.quality;
     let mut previous: Option<[Vec<u8>; 2]> = None;
     for (step, label) in [
         "basin",
@@ -50,6 +24,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "wave",
         "flight",
         "attack",
+        "graphics",
+        "preview",
+        "cancel",
+        "animated",
     ]
     .into_iter()
     .enumerate()
@@ -140,7 +118,38 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 return Err("no incoming damage; fix: check enemy pursuit".into());
             }
         }
+        if matches!(label, "graphics" | "preview" | "cancel") {
+            let left = &mut pair.input.hands[0];
+            left.active = true;
+            left.tracked = true;
+            left.buttons = if label == "graphics" {
+                host::input::XrButton::Primary.bit()
+            } else {
+                0
+            };
+            if label == "preview" {
+                basin.menu.update(&pair.input, true);
+                pair.input.hands[0].stick.x = -1.;
+            }
+            if label == "cancel" {
+                pair.input.hands[1].tracked = true;
+                pair.input.hands[1].buttons = host::input::XrButton::Secondary.bit();
+            }
+        }
+        if label == "animated" {
+            basin.inspection_time = 1.5;
+        }
+        let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if matches!(label, "graphics" | "preview" | "cancel") {
+            let changed = basin.menu.quality != original;
+            if changed != (label == "preview")
+                || basin.menu.open != (label != "cancel")
+                || basin.player.combat.paint() != paused
+            {
+                return Err("invalid graphics preview; fix: pause combat during edits and restore settings on B".into());
+            }
+        }
         for (id, frame) in pair.submissions.into_iter().zip(&frames) {
             gpu.submit(id, frame);
         }
@@ -167,7 +176,12 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
-        if !label.starts_with("pool") && !matches!(label, "flight" | "attack") {
+        if !label.starts_with("pool")
+            && !matches!(
+                label,
+                "flight" | "attack" | "graphics" | "preview" | "cancel" | "animated"
+            )
+        {
             check(&images[0], &images[1], 2..=10)?;
         }
         if let Some(last) = previous.take() {
@@ -178,6 +192,22 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     check(a, b, 6..=22)?;
                 } else if label == "offset" {
                     check_surfaces(a, b)?;
+                } else if label == "animated" {
+                    let mut changed = 0;
+                    for row in 245..340 {
+                        for col in 193..267 {
+                            let i = (row * 960 + col) * 4;
+                            if a[i].abs_diff(b[i]) > 25 {
+                                changed += 1;
+                            }
+                        }
+                    }
+                    if changed < 500 {
+                        return Err(
+                            "waterfall did not advance; fix: drive both eyes with the frame clock"
+                                .into(),
+                        );
+                    }
                 } else if a == b {
                     return Err(format!(
                         "no change at {label}; fix: check right controller tracking and actions"
@@ -253,12 +283,16 @@ fn check(a: &[u8], b: &[u8], expected: std::ops::RangeInclusive<usize>) -> Resul
             "missing stereo or head motion; fix: inspect eye matrices and basin readbacks".into(),
         );
     }
-    // The foreground fence ends against the cyan pool. Its right edge must
+    // Restrict the search to the fence, excluding the red flowers beyond
+    // the water. Its right edge must
     // move left for both the 64 mm eye separation and the 150 mm head lean.
     let fence = |rgba: &[u8]| {
-        let row = &rgba[555 * 960 * 4..][..240 * 4];
-        row.chunks_exact(4)
-            .rposition(|p| p[0] > 60 && p[0] as u16 > p[1] as u16 * 3 / 2)
+        let row = &rgba[530 * 960 * 4..][..208 * 4];
+        (8..208).rfind(|&x| {
+            row[(x - 7) * 4..(x + 1) * 4]
+                .chunks_exact(4)
+                .all(|p| p[0] > 60 && p[0] as u16 > p[1] as u16 * 3 / 2)
+        })
     };
     let (Some(left), Some(right)) = (fence(a), fence(b)) else {
         return Err("missing fence; fix: inspect the spawn geometry".into());
@@ -267,5 +301,91 @@ fn check(a: &[u8], b: &[u8], expected: std::ops::RangeInclusive<usize>) -> Resul
     if !expected.contains(&left.saturating_sub(right)) {
         return Err("incorrect disparity; fix: check eye order and metre scale".into());
     }
+    Ok(())
+}
+
+fn synthetic() -> StereoFrame {
+    let mut pair = StereoFrame {
+        focus_epoch: 1,
+        focused: true,
+        input: Default::default(),
+        time: xr::Time::from_nanos(0),
+        period: xr::Duration::from_nanos(11_111_111),
+        display_hz: None,
+        views: [-0.032, 0.032].map(|x| {
+            let mut pose = xr::Posef::IDENTITY;
+            pose.position.x = x;
+            xr::View {
+                pose,
+                fov: xr::Fovf {
+                    angle_left: -0.75,
+                    angle_right: 0.75,
+                    angle_down: -0.75,
+                    angle_up: 0.75,
+                },
+            }
+        }),
+        sizes: [Size {
+            width: 960,
+            height: 960,
+        }; 2],
+        submissions: [SubmissionId(1), SubmissionId(2)],
+        replies: vec![],
+    };
+    pair.input.head_tracked = true;
+    pair
+}
+
+// Synchronous CPU submission plus GPU completion. No PNG transfers or compositor.
+pub fn bench(basin: &mut Basin) -> Result<()> {
+    let mut gpu = exact_gpu_vulkan::VulkanDevice::new(Default::default())?;
+    gpu.register_manifest(BUNDLE)?;
+    let mut pair = synthetic();
+    pair.sizes = [Size {
+        width: 2048,
+        height: 2048,
+    }; 2];
+    pair.input.hands[1].tracked = true;
+    pair.input.hands[1].active = true;
+    pair.input.hands[1].grip.position.x = 0.2;
+    pair.input.hands[1].grip.position.y = -0.24;
+    pair.input.hands[1].grip.position.z = -0.43;
+    basin.player.combat.start(&basin.player.body);
+    for (index, label) in ["spawn", "pool"].into_iter().enumerate() {
+        if index == 1 {
+            let body = &mut basin.player.body;
+            body.x = -14.;
+            body.y = 14.;
+            body.z = rogue_shooter_exact::world::water(body.x, body.y).unwrap();
+        }
+        let mut samples = Vec::new();
+        for frame in 0..150 {
+            let i = index as i64 * 150 + frame;
+            pair.time = xr::Time::from_nanos(i * 11_111_111);
+            pair.submissions = [
+                SubmissionId(i as u64 * 2 + 1),
+                SubmissionId(i as u64 * 2 + 2),
+            ];
+            let start = std::time::Instant::now();
+            let frames = basin.frames(&pair, false)?;
+            for (id, frame) in pair.submissions.into_iter().zip(&frames) {
+                gpu.submit(id, frame);
+            }
+            gpu.drain_images()?;
+            for reply in gpu.poll() {
+                match reply.body {
+                    ReplyBody::Refused(r) => return Err(r.reason.into()),
+                    ReplyBody::Fault { reason, .. } => return Err(reason.into()),
+                    _ => {}
+                }
+            }
+            if frame >= 30 {
+                samples.push(start.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        println!("{label} offscreen stereo, 2048x2048 per eye, 30 warmup + 120 pairs, validation off: median {:.2} ms, p95 {:.2} ms",samples[59],samples[113]);
+    }
+    gpu.close_with_validation_messages()?;
     Ok(())
 }

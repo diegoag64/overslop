@@ -14,11 +14,12 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | A | Start the first wave or replay it after victory or defeat |
 | Right trigger | Shoot once per press along the barrel |
 | Right secondary button (B on Frame) | Swap Sidewinder and Arc Comet |
+| X or click the left stick | Open Graphics and pause the fight |
 
 Center the sticks and release the buttons after returning from the dashboard.
 Walking uses the game's 60 Hz movement and collision code within 35 metres
-of spawn. The scenery loads once. Lighting, water, foliage and decals use
-simplified shaders.
+of spawn. The scenery loads once. The meadow follows the player using
+the same world tiles as the browser.
 
 Fight nine bots from the first wave. Sidewinder deals 36 base damage.
 Arc Comet deals 22 and chains to nearby enemies. Orange enemies are
@@ -26,6 +27,27 @@ attacking. A white flash confirms a hit. The strip beside the grip tracks
 your 100 HP and turns solid cyan on victory or red on defeat. Press A
 again to restore health and start another wave at your current position.
 Shots are unlimited. Ammunition, audio and haptics are pending.
+
+## Graphics
+
+Start with **High**, the default on a fresh install. Press X or click the
+left stick. Move the left stick up or down to select a row, left or right
+to preview changes. Center the stick between moves. Press A to save or B to
+cancel. X or a second stick click also saves. Preferences live in
+`%LOCALAPPDATA%\Overslop\pcvr-v1.bin`. SteamVR controls eye resolution.
+
+| Preset | MSAA | Meadow | Sun shadows | Reflections | Ink outlines | Cloud layers |
+| --- | --- | --- | --- | --- | --- | --- |
+| Performance | Off | Off | Hard | Sky | Off | 1 |
+| Balanced | Off | Near | Soft | Sky | On | 1 |
+| High | 4× | Full | Soft | Basin | On | 2 |
+| Ultra | 4× | Extended | Soft | Basin | On | 4 |
+
+All six settings can be changed individually. The basin reflection traces
+each eye against the static landscape survey. Enemies and moving parts stay
+out of that reflection. The VR renderer uses the browser's paint masks,
+sun and lamp maps, terrain survey and vegetation. Some prop animations,
+projected decals and screen effects still differ from the browser.
 
 ## Run from the repository root
 
@@ -49,6 +71,9 @@ start streaming and make SteamVR the active OpenXR runtime. Then run
 bun vr/run.mjs pcvr
 ```
 
+Append a preset to override saved preferences for this launch, for example
+`bun vr/run.mjs pcvr ultra`. Save from Graphics to keep it.
+
 The launcher bakes the shader and passes the manifest digest to Exact before
 building. The separate Cargo workspace pins exact3-vr and redirects its Exact
 dependencies to the game's engine, including the Vulkan backend. This keeps
@@ -64,6 +89,15 @@ The same run checks both guns, a trigger press and tracking loss. Input
 tests compare 90 and 120 Hz walking, snap turns and focus recovery.
 The combat checks cover firing after a turn, incoming damage, defeat and
 restart. Inspect the wave, flight and attack image pairs in the same folder.
+The verification also checks fixed-world materials, a 1 mm motion over the
+pool, animated falls and a paused graphics edit followed by cancellation.
+Use `bun vr/run.mjs inspect ultra` to check a particular preset.
+
+Run `bun vr/run.mjs bench high` to measure 2048 × 2048 pixels per eye in
+the first wave at spawn and beside the pool. Each view warms up for 30 pairs
+and measures 120 pairs with animation enabled. Timings include CPU frame
+preparation and a GPU drain per pair. They exclude image readback, validation,
+OpenXR, the compositor, encoding and streaming.
 
 | Synthetic pose | Left eye | Right eye |
 | --- | --- | --- |
@@ -71,6 +105,8 @@ restart. Inspect the wave, flight and attack image pairs in the same folder.
 | Lean right | ![Left eye after leaning](proof/lean-0.png) | ![Right eye after leaning](proof/lean-1.png) |
 | Sidewinder firing | ![Left muzzle](proof/fire-0.png) | ![Right muzzle](proof/fire-1.png) |
 | Arc Comet | ![Left rifle](proof/comet-0.png) | ![Right rifle](proof/comet-1.png) |
+| Pool | ![Left reflection](proof/pool-0.png) | ![Right reflection](proof/pool-1.png) |
+| Graphics | ![Left settings](proof/graphics-0.png) | ![Right settings](proof/graphics-1.png) |
 
 These are offscreen Vulkan captures. Steam Frame tracking, optical comfort
 and sustained performance still need a live playtest.

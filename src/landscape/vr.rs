@@ -2,6 +2,72 @@
 use super::*;
 pub use crate::render::enemy_palette;
 
+/// Same linear masks, depth survey and contact atlas as the window and web.
+pub type Map = ([u32; 2], Vec<Vec<u8>>);
+pub fn maps() -> [Map; 7] {
+    use crate::render::vr_mips;
+    [
+        ([light::SIDE as u32; 2], vec![light::texture()]),
+        ([1536; 2], vec![shade()]),
+        (
+            [512; 2],
+            vr_mips(512, include_bytes!("../../assets/surfaces.rgba")),
+        ),
+        (
+            [256; 2],
+            vr_mips(256, include_bytes!("../../assets/glaze.rgba")),
+        ),
+        (
+            [256; 2],
+            vr_mips(256, include_bytes!("../../assets/leaves.rgba")),
+        ),
+        (
+            [256; 2],
+            vr_mips(256, include_bytes!("../../assets/prints.rgba")),
+        ),
+        (
+            [(lamps::SIDE * lamps::PER) as u32, lamps::SIDE as u32],
+            vec![lamps::texture()],
+        ),
+    ]
+}
+
+pub const PLANTS: [usize; 13] = [24, 42, 43, 44, 45, 46, 47, 90, 91, 92, 93, 94, 95];
+pub fn vegetation() -> impl Iterator<Item = Mesh> {
+    PLANTS
+        .map(|id| {
+            let m = archive::field().nth(id).unwrap();
+            let (vertices, indices) = model_data(&m.points(), &m.faces(), id, false);
+            Mesh {
+                vertices,
+                indices,
+                instances: vec![],
+            }
+        })
+        .into_iter()
+}
+
+pub fn plants(
+    body: &crate::motion::Motion,
+    detail: u8,
+    mut add: impl FnMut(usize, [f32; 11], f32),
+) {
+    let mut sorted: [Vec<Item>; 96] = std::array::from_fn(|_| Vec::new());
+    crate::meadow::fill(body, detail, 1., &mut sorted);
+    for (group, id) in PLANTS.into_iter().enumerate() {
+        for &item in &sorted[id] {
+            let (_, [x, y, z], [w, d, h], yaw) = item.placement();
+            let [u, v] = item.grade();
+            let h = h * item.vr_coverage().sqrt();
+            add(
+                group,
+                [x, y, z, yaw, w, d, h, id as f32, u, v, item.style()],
+                radius(id, [w, d, h]),
+            );
+        }
+    }
+}
+
 pub fn flight(bot: &crate::enemies::Bot) -> f32 {
     let travel = bot.flight_ticks();
     if bot.charge == 0 || bot.charge > travel {
@@ -41,7 +107,7 @@ pub fn weapons() -> impl Iterator<Item = Mesh> {
     })
 }
 
-/// Packed position, signed normal, RGB paint and hull (track distance on terrain).
+/// Packed position, signed normal, RGB paint and hull (road survey on terrain).
 /// Each instance carries translation/yaw, scale/model and terrain grade.
 pub struct Mesh {
     pub vertices: Vec<u8>,
@@ -57,9 +123,9 @@ pub fn basin(eye: [f32; 3]) -> impl Iterator<Item = Mesh> {
         vertices.extend_from_slice(&v[..12]);
         vertices.extend([16, 20, 24].map(|i| (f(i) * 127.).round() as i8 as u8));
         vertices.push(0);
-        let [b, g, r, _] = (f(28) as u32).to_le_bytes();
-        vertices.extend([r, g, b, 0]);
-        vertices.extend(crate::world::path(f(0), f(4)).to_le_bytes());
+        // Preserve the browser's warped road coordinates. Sample distance
+        // after interpolation so a narrow track survives the 4 m lattice.
+        vertices.extend_from_slice(&v[32..40]);
     }
     let terrain = Mesh {
         vertices,
@@ -71,17 +137,23 @@ pub fn basin(eye: [f32; 3]) -> impl Iterator<Item = Mesh> {
         let (id, [x, y, z], [w, l, h], yaw) = d.item.placement();
         // Cover the walking range plus physical head movement.
         let distance = (x - eye[0]).hypot(y - eye[1]).hypot(z - eye[2]);
-        if distance > d.distance + d.radius + RANGE + 3. {
+        if distance > d.distance * 1.48 + d.radius + RANGE + 3. {
             continue;
         }
-        // Cables and projected decals need their own procedural shaders.
-        if matches!(id, 31 | 157 | 158) {
+        if matches!(id, 157 | 158) {
             continue;
         }
         // Only the slope-aware meshes in ink.wgsl use these fields as a grade.
         let style = d.item.style();
+        if id == 31 {
+            let [tint, _] = d.item.grade();
+            groups[id].push([x, y, z, yaw, w, l, h, 31., tint, 0., style]);
+            continue;
+        }
         let [u, v] = match id {
-            15 | 24 | 35 | 51..=53 | 88 | 118..=121 | 135 | 136 | 152..=156 | 159 => d.item.grade(),
+            15 | 19 | 24 | 35 | 51..=53 | 88 | 118..=121 | 135 | 136 | 152..=156 | 159 => {
+                d.item.grade()
+            }
             30 if matches!(style, 4. | 5. | 9. | 10.) => d.item.grade(),
             _ => [0.; 2],
         };
@@ -92,16 +164,7 @@ pub fn basin(eye: [f32; 3]) -> impl Iterator<Item = Mesh> {
             if instances.is_empty() {
                 return None;
             }
-            let mut faces = model.faces();
-            if (90..=93).contains(&id) {
-                // Omit alpha-cut leaf cards, keeping the solid tree crowns.
-                faces = faces
-                    .chunks_exact(10)
-                    .filter(|f| f[9] != 5)
-                    .flatten()
-                    .copied()
-                    .collect();
-            }
+            let faces = model.faces();
             let (vertices, indices) = model_data(&model.points(), &faces, id, false);
             Some(Mesh {
                 vertices,
