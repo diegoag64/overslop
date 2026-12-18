@@ -9,14 +9,16 @@ head position sets the origin. A runtime recenter sets it again. Exit through St
 | Input | Action |
 | --- | --- |
 | Left stick | Walk relative to head direction, up to 2.52 m/s on level ground |
+| Left stick click while moving | Sprint up to 6.24 m/s. Click again or center the stick to walk |
+| X | Jump. Tap for a short hop or hold for more height |
 | Left trigger | Aim with the left hand, hold to grapple, release to coast |
 | Right stick left or right | Turn 30 degrees, then center the stick before turning again |
 | Right controller | Position the grip and aim the barrel |
 | A | Start the first wave or replay it after victory or defeat |
 | Right trigger | Fire along the barrel or sweep with Fang. Hold to repeat |
-| B / Y | Select the next / previous weapon |
+| Right stick up / down | Next / previous weapon. Center the stick between selections |
 | Right stick click | Reload a partially used magazine |
-| X or click the left stick | Open Settings and pause the fight |
+| D-pad down or View | Open Settings and pause the fight |
 
 Center the sticks and release the buttons after returning from the dashboard.
 Traversal uses the game's 60 Hz movement and collision code across the
@@ -25,7 +27,7 @@ The map perimeter and the closed gates of the Hollow Court still block travel.
 
 The default **Equipment** view shows a floating weapon on the right and a
 mechanical grapple launcher on the left. To restore the original gloves,
-press X, change **Hands** to **Gloves** and press A. This preference is
+press D-pad down, change **Hands** to **Gloves** and press A. This preference is
 independent of the graphics preset and leaves the controls unchanged.
 
 Press A to fight the nine bots in wave one. Raise the launcher to see
@@ -36,6 +38,20 @@ bots show a health bar. The enemy director uses the tracked head pose.
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
 flashes at the edge of your vision. Press A after victory or defeat to
 restore health and refill all magazines at your current position.
+
+### Change bindings
+
+Press D-pad down, then flick the right stick sideways to switch between
+**Settings** and **Controls**. Move the left stick up or down to choose an
+action and left or right to change its binding. Center the stick between moves.
+Jump, sprint, next weapon, previous weapon and reload can use X, either
+stick click, either grip, or right stick up or down. Choosing an occupied
+input swaps the two actions. Move sideways on **Reset bindings** to restore
+the defaults. Press A to save or X to cancel edits on both pages.
+
+The Steam Frame profile in the pinned host groups X, Y and B together by
+default. OVERSLOP requests the X-only binding. B and Y remain unassigned.
+On Touch, left X opens Settings and right B takes the place of Frame X.
 
 ## Grappling
 
@@ -62,8 +78,9 @@ the moving attachment point.
 ## Weapons and reloads
 
 You start with Sidewinder. All eight weapons are available at base tier,
-including before you start a wave. Press B to cycle in the order below
-or Y to go back. Each weapon keeps its own rounds when you switch.
+including before you start a wave. Flick the right stick up to cycle in
+the order below or down to go back. Both directions wrap around and
+each weapon keeps its own rounds when you switch.
 
 | Weapon | Rounds | Attack |
 | --- | ---: | --- |
@@ -99,18 +116,18 @@ changes and at three points in the reload animation. The left hand confirms hits
 kills. Both hands signal the start of a wave and incoming damage. Only
 tracked hands receive requests. Leaving focus clears pending sounds.
 
-Open Settings with X. The bottom three rows adjust Effects, Music and
+Open Settings with D-pad down. The bottom three rows adjust Effects, Music and
 Haptics independently, from Off to 100% in 25% steps. The defaults are
 75%, 50% and 75%. Changing Effects previews a hit. Changing Haptics previews
-a pulse in the left hand. Save with A or cancel with B. Older six-byte
+a pulse in the left hand. Save with A or cancel with X. Older six-byte
 graphics preferences still load. Graphics presets leave these levels alone.
 
 ## Graphics
 
-Start with **High**, the default on a fresh install. Press X or click the
-left stick. Move the left stick up or down to select a row, left or right
-to preview changes. Center the stick between moves. Press A to save or B to
-cancel. X or a second stick click also saves. Preferences live in
+Start with **High**, the default on a fresh install. Press D-pad down.
+Move the left stick up or down to select a row, left or right to preview
+changes. Center the stick between moves. Press A to save or X to
+cancel. Pressing D-pad down again also saves. Preferences live in
 `%LOCALAPPDATA%\Overslop\pcvr-v1.bin`. SteamVR controls eye resolution.
 
 | Preset | MSAA | Meadow | Sun shadows | Reflections | Ink outlines | Cloud layers |
@@ -181,7 +198,9 @@ over the waterfall. The next frames cover a cast, swing and release.
 The district sequence visits the west, east and Hollow Court gates, then
 checks that both eyes reproduce the original spawn view on return.
 The verification also checks fixed-world materials, a 1 mm motion over the
-pool, animated falls and a paused graphics edit followed by cancellation.
+pool, animated falls and both settings pages during a paused edit.
+Controller tests cover a jump tap between ticks, sprinting at 90 and
+120 Hz, cycling in both directions, remapping and tracking recovery.
 Use `bun vr/run.mjs inspect ultra` to check a particular preset.
 
 The offscreen tests mix the real bank at 44.1 and 48 kHz and check the
@@ -199,18 +218,24 @@ and measures 120 pairs with animation enabled. Timings include CPU frame
 preparation and a GPU drain per pair. They exclude image readback, validation,
 OpenXR, the compositor, encoding and streaming.
 
-| Synthetic pose | Left eye | Right eye |
-| --- | --- | --- |
-| Spawn | ![Left eye at spawn](proof/basin-0.png) | ![Right eye at spawn](proof/basin-1.png) |
-| Lean right | ![Left eye after leaning](proof/lean-0.png) | ![Right eye after leaning](proof/lean-1.png) |
-| Sidewinder firing | ![Left muzzle](proof/fire-0.png) | ![Right muzzle](proof/fire-1.png) |
-| Arc Comet | ![Left rifle](proof/comet-0.png) | ![Right rifle](proof/comet-1.png) |
-| Breacher reload | ![Left reload](proof/reload-0.png) | ![Right reload](proof/reload-1.png) |
-| Chain hit | ![Left impact](proof/contact-0.png) | ![Right impact](proof/contact-1.png) |
-| First wave | ![Left radar](proof/radar-0.png) | ![Right radar](proof/radar-1.png) |
-| Grapple swing | ![Left cable](proof/hook-swing-0.png) | ![Right cable](proof/hook-swing-1.png) |
-| Pool | ![Left reflection](proof/pool-0.png) | ![Right reflection](proof/pool-1.png) |
-| Graphics | ![Left settings](proof/graphics-0.png) | ![Right settings](proof/graphics-1.png) |
+## PR evidence
 
-These are offscreen Vulkan captures. Steam Frame tracking, optical comfort
-and sustained performance still need a live playtest.
+Download the artifact from the latest successful **PCVR evidence** run
+on the pull request. Extract it and open `index.html` locally. The gallery
+pairs left and right eye views and includes both desktop comparison shots.
+`report.json` records the commit, test results, image checks and timings.
+Check the commit against the PR head. Live headset observations belong in
+the PR description and are separate from these offscreen results.
+
+On Windows, run `bun vr/evidence.mjs` at a clean commit to build a local
+archive in `vr/target/`. Install the Vulkan validation layer and use the
+engine's pinned Bun for desktop inspection (set `EXACT_GAME_BUN` to its
+executable if needed). The script includes only files emitted by that
+inspection and selected diagnostics. New poses are included automatically.
+
+For the fork's `overslop-vr` branch, use `bun vr/evidence.mjs --stage`
+before pushing. This requires the GitHub CLI authenticated to the fork.
+It transfers the archive in a commit-specific unpublished draft. Push the
+same commit with `git push fork overslop-vr`. The workflow verifies the
+commit and checksums, uploads the artifact and removes the transfer draft.
+If the push arrived first, stage the matching commit and rerun the job.
