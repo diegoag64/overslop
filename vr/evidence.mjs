@@ -118,6 +118,7 @@ add("PCVR spectator", [
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["OVERSLOP", "combo-links combo-active combo-wave", "The wrist meter fills on a slide and running jump. A dodge activates four seconds of OVERSLOP. The next KO sends an electric wave across the ground."],
   ["Basin map", "map-open map-aim map-pin map-route", "Raise the left wrist, aim at a destination, set a waypoint and follow the gold marker in the basin."],
   ["Pause menu", "pause pause-aim pause-guide pause-restart cancel resume", "Pause the run, point at Controls, check the bindings, cancel a restart and an options edit, then resume."],
   ["Build", "shop-mods shop-arsenal shop-aim shop-powers shop-hover shop-sale", "The right controller selects a tab and buys Fire Bomb while the run stays paused."],

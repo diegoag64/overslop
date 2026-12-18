@@ -392,15 +392,6 @@ impl State {
         if self.stride < stride || stride < PI && self.stride >= PI {
             self.events |= 16384;
         }
-        if p.vz > 3. && p.vz - prev.vz > 2. {
-            self.events |= 1
-        }
-        if p.dodging() && !prev.dodging() {
-            self.events |= 2
-        }
-        if p.grounded && !prev.grounded && prev.vz < -4. {
-            self.events |= 4
-        }
         if p.wet && !prev.wet {
             self.events |= 8
         }
@@ -409,16 +400,30 @@ impl State {
             self.gloves = 0;
             self.recovery = 0;
         }
-        if p.tether.is_some() && prev.tether.is_none() {
-            self.events |= 16
-        }
-        if p.mode() == "SLIDE" && prev.mode() != "SLIDE" {
-            self.events |= 32
-        }
-        self.link_motion(prev);
+        self.motion_events(prev);
         if p.wet && self.events & (8 | 16384 | 4) != 0 {
             self.effect([p.x, p.y, world::water(p.x, p.y).unwrap_or(p.z)], 3, 0);
         }
+    }
+    // Both input paths score the movement that the physics step produced.
+    fn motion_events(&mut self, prev: Motion) {
+        let p = self.body;
+        if p.vz > 3. && p.vz - prev.vz > 2. {
+            self.events |= 1;
+        }
+        if p.dodging() && !prev.dodging() {
+            self.events |= 2;
+        }
+        if p.grounded && !prev.grounded && prev.vz < -4. {
+            self.events |= 4;
+        }
+        if p.tether.is_some() && prev.tether.is_none() {
+            self.events |= 16;
+        }
+        if p.mode() == "SLIDE" && prev.mode() != "SLIDE" {
+            self.events |= 32;
+        }
+        self.link_motion(prev);
     }
     pub(crate) fn inventory(&mut self, c: Pad) {
         if c.pressed("cycle") && self.reload == 0 {

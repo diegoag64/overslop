@@ -43,6 +43,22 @@ bots show a health bar. The enemy director uses the tracked head pose.
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
 flashes at the edge of your vision. Press A after defeat to start a fresh run.
 
+### Trigger OVERSLOP
+
+During a run, push the left stick forward and click it to sprint. Once up to
+speed, squeeze the left grip to slide, tap **X** to jump while the slide
+boost is still carrying you, then squeeze the right grip to dodge in midair.
+
+The strip above the left radar fills one cyan cell per distinct move. Each
+new move gives you two seconds to add the next. Repeats don't reset the timer.
+Slides, jumps at 7 m/s or faster, wall runs or climbs, mantles, grapple
+attachments, dodges and launch pads count. A wall run and climb share one cell.
+
+Three links turn the meter gold for four seconds. Both controllers pulse
+on activation. Each knockout can send an electric wave through nearby machines
+for 26 damage within six metres. Cover blocks it. The left controller pulses
+when a wave fires, at most once every half second.
+
 ### Build and rounds
 
 During combat or a round break, press A to pause and place the Build sheet
@@ -190,8 +206,8 @@ recoils without moving the camera or changing the shot.
 PCVR uses the Windows default output when it gains focus. SteamVR controls
 where that audio is sent. The game leaves system volume and device settings
 alone. Gunshots, hits and enemy attacks pan as you turn. Walking changes
-from footsteps to splashes in the water. The basin ambience and the rhythm
-and motion parts of the original score loop under the fight.
+from footsteps to splashes in the water. The three parts of the original
+score stay in sync. OVERSLOP and boss fights bring in the brass.
 
 Each weapon has its own firing pulse. The trigger hand also taps on weapon
 changes and at three points in the reload animation. The left hand confirms hits and
@@ -274,6 +290,7 @@ restart. Inspect the wave, flight and attack image pairs in the same folder.
 The far fixture checks a drone and its marker 56 metres ahead. Contact
 and debris capture an Arc Comet kill and chain hit seven ticks apart.
 Radar, clear and down cover the wrist display, intermission and retry prompt.
+The combo sequence shows two links, activation and a knockout wave in both eyes.
 The map sequence rolls the wrist, points at a destination, pins it and
 checks the marker after resuming.
 The shop sequence buys Fire Bomb for 85 credits while the enemies stay paused.

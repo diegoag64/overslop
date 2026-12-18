@@ -124,6 +124,12 @@ impl Combat {
                 .unwrap_or((eye, forward));
             let cast = std::mem::take(&mut self.pending_power);
             self.transfer = self.arsenal.advance(*body, forward, cast, launch);
+            if self.events & (1 << 24) != 0 {
+                feedback.play("overslop", None, 0.9, 1.);
+                for hand in 0..2 {
+                    feedback.pulse(hand, 0.72, 96);
+                }
+            }
             if self.events & (1 << 19) != 0 {
                 feedback.play("cast", Some(launch.0), 0.85, 1.);
                 feedback.pulse(0, 0.6, 74);
@@ -220,7 +226,21 @@ impl Combat {
         } else {
             0
         };
-        if self.arsenal.finish(&before, damage) {
+        let cleared = self.arsenal.finish(&before, damage);
+        // A new pulse is created during kill settlement, including on the
+        // last enemy. Secondary kills share the same discharge and cooldown.
+        if self.drive.pulse == rogue_shooter_exact::drive::PULSE {
+            if let Some(ring) = self
+                .runner
+                .effects
+                .iter()
+                .find(|e| e.age == 0 && e.kind == 5 && e.element == 1 && e.amount == 6)
+            {
+                feedback.play("deploy", Some(ring.pos), 0.85, 1.);
+            }
+            feedback.pulse(0, 0.64, 82);
+        }
+        if cleared {
             feedback.play("win", None, 0.78, 1.);
             feedback.pulse(0, 0.58, 120);
             return;

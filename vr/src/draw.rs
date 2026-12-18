@@ -426,7 +426,7 @@ pub fn frame(
 ) -> Frame {
     let [aa, _, shadows, reflections, ink, clouds] = menu.quality.0;
     let msaa = aa > 0;
-    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 48;
+    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 4 * 16;
     debug_assert!(length <= 65536);
     let color = eye * 3;
     let depth = color + 1;

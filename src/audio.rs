@@ -5,6 +5,10 @@ mod cues;
 #[cfg(feature = "vr")]
 pub use cues::RELOADS;
 mod score;
+#[cfg(feature = "vr")]
+pub fn score_gains(s: &crate::State) -> [f32; 3] {
+    score::gains(s)
+}
 
 use cues::{AMBIENT, CUES, HIT, SHOT};
 use exact_game_audio::{play, Audio, Gain, Pitch, Samples, SoundId, Source, Voice};

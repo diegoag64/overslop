@@ -398,6 +398,23 @@ pub fn instances(
             out.push(321., at, angle, size, [style, a, b]);
         }
     });
+    // Shared discharge contacts are independent of weapon impact traces.
+    for e in combat
+        .runner
+        .effects
+        .iter()
+        .filter(|e| e.kind == 5 && e.age < 33)
+    {
+        for i in (0..28).rev() {
+            out.push(
+                301.,
+                e.pos,
+                e.age as f32,
+                [5., e.amount as f32, e.element as f32],
+                [i as f32, 0., 0.],
+            );
+        }
+    }
     for shot in &combat.effects.0 {
         out.shot(shot);
     }
@@ -440,7 +457,7 @@ pub fn instances(
     let casting = view.hook.as_ref().is_some_and(|hook| hook.extension > 0.);
     if let Some(hand) = view
         .left
-        .filter(|_| !menu && (combat.active() || waypoint.is_some()) && !casting)
+        .filter(|_| !menu && (combat.running() || waypoint.is_some()))
     {
         let [a, b, d, _] = hand[3];
         let mut wrist = basin(a, b, d);
@@ -448,7 +465,15 @@ pub fn instances(
         let d = (wrist[0] - head[0])
             .hypot(wrist[1] - head[1])
             .hypot(wrist[2] - head[2]);
-        if d > 0.29 {
+        if d > 0.29
+            && combat.running()
+            && (!casting || combat.drive.active > 0 || combat.drive.window > 0)
+        {
+            for [x, y, w, h, color, alpha, shape, angle] in vr::vr_drive(combat) {
+                out.push(326., [x, y, w], h, [color, alpha, shape], [angle, 0., 0.]);
+            }
+        }
+        if d > 0.29 && !casting && (combat.active() || waypoint.is_some()) {
             out.push(
                 305.,
                 wrist,

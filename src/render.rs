@@ -18,7 +18,7 @@ mod materials;
 pub(crate) use materials::reduce as vr_mips;
 mod occlusion;
 pub(crate) mod prints;
-mod reactions;
+pub(crate) mod reactions;
 mod rig;
 mod signs;
 mod visibility;
@@ -192,7 +192,7 @@ pub(crate) fn text(items: &mut Vec<Item>, mut x: f32, y: f32, size: f32, c: u32,
 }
 // Keep the reticle, world-space labels and frustum on the same lens. The
 // short zoom on a knockout never changes the player's aim or simulation.
-fn momentum(s: &State) -> [f32; 4] {
+pub(crate) fn momentum(s: &State) -> [f32; 4] {
     use crate::{arena::ease, drive::DURATION};
     let remaining = s.drive.active as f32;
     let onset = ease(DURATION as f32 - remaining, 0., 5.);

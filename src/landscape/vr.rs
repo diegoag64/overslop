@@ -2,6 +2,7 @@
 use super::*;
 pub use crate::grapple::vr_grip;
 pub use crate::hud::pause::{MapTarget, PausePage, PauseSheet};
+pub use crate::hud::vr_drive;
 pub use crate::render::prints::atmosphere;
 pub use crate::render::{enemy_palette, gloves};
 pub use crate::sim::vr::{Arsenal, Trace};
@@ -150,12 +151,12 @@ pub fn tick_in_view(
 
 /// Use the shared cast trajectories, terrain samples and boss warning footprints.
 pub fn attacks(s: &crate::State, mut emit: impl FnMut([f32; 3], [f32; 3], f32, f32, [f32; 2])) {
-    if s.cast.kind == 0 && s.horde.bots[0].kind < 12 {
-        return;
-    }
     let mut sorted: [Vec<Item>; 32] = std::array::from_fn(|_| Vec::new());
-    crate::powers::draw(s, &mut sorted);
-    crate::enemies::draw_attacks(s, &mut sorted);
+    if s.cast.kind != 0 || s.horde.bots[0].kind >= 12 {
+        crate::powers::draw(s, &mut sorted);
+        crate::enemies::draw_attacks(s, &mut sorted);
+    }
+    crate::render::reactions::rings(s, &mut sorted[30]);
     for item in sorted[30..].iter().flatten() {
         let (model, at, size, angle) = item.placement();
         emit(

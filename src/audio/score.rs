@@ -48,7 +48,7 @@ pub(super) fn parts(s: &State) -> [(&'static str, f32); 3] {
     std::array::from_fn(|i| (PARTS[i], levels[i]))
 }
 
-fn gains(s: &State) -> [f32; 3] {
+pub(crate) fn gains(s: &State) -> [f32; 3] {
     if s.health == 0 || s.paused || s.gate != 0 {
         return [0.; 3];
     }

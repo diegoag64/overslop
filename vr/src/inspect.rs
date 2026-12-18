@@ -43,6 +43,9 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "contact",
         "debris",
         "radar",
+        "combo-links",
+        "combo-active",
+        "combo-wave",
         "far",
         "clear",
         "down",
@@ -277,6 +280,57 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 b.z = 19.;
             }
         }
+        if label.starts_with("combo-") {
+            // Hold the radar and camera still while the simulation scores
+            // a slide, running jump and air dodge, then settles a nearby KO.
+            use rogue_shooter_exact::motion::Control;
+            let run = &mut basin.player.combat;
+            let mut body = basin.player.body;
+            if label == "combo-links" {
+                body.vy = 8.;
+                for (slide, jump) in [(true, false), (false, true)] {
+                    body.step(Control {
+                        forward: 1.,
+                        slide,
+                        jump,
+                        ..Default::default()
+                    });
+                    run.step(&body);
+                }
+                if run.drive.links() != 2 {
+                    return Err(
+                        "missing slide-jump links; fix: preserve movement events in VR".into(),
+                    );
+                }
+            } else if label == "combo-active" {
+                body.step(Control {
+                    forward: 1.,
+                    dodge: true,
+                    ..Default::default()
+                });
+                run.step(&body);
+                if run.drive.active == 0 {
+                    return Err("missing combo; fix: score the third distinct move".into());
+                }
+                for _ in 0..5 {
+                    run.step(&body);
+                }
+            } else {
+                let b = &mut run.horde.bots[0];
+                b.x = body.x;
+                b.y = body.y + 8.;
+                b.z = rogue_shooter_exact::world::floor(b.x, b.y);
+                let before = run.horde;
+                run.horde.bots[0].hp = 0;
+                run.arsenal.finish(&before, 0);
+                for _ in 0..6 {
+                    run.step(&body);
+                }
+                if run.drive.pulse == 0 {
+                    return Err("missing KO wave; fix: settle kills during OVERSLOP".into());
+                }
+            }
+        }
         if label == "clear" {
             let run = &mut basin.player.combat;
             let before = run.horde;
@@ -425,7 +479,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 if n == "warning" {
                     for _ in 0..600 {
                         run.step(body);
-                        let [_, titan, sweep] = run.arsenal.fields();
+                        let [_, titan, sweep, _] = run.arsenal.fields();
                         if titan[3] != 0. && sweep[3] >= -26. {
                             break;
                         }
@@ -668,6 +722,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             }
         }
         if extra.is_none()
+            && !label.starts_with("combo-")
             && !label.starts_with("map-")
             && !label.starts_with("pause")
             && label != "resume"
@@ -779,6 +834,32 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     println!("{label}: {red} marker pixels");
                     if red < 8 {
                         return Err("missing distant enemy; fix: preserve long-range silhouettes and markers in both eyes".into());
+                    }
+                } else if label.starts_with("combo-") {
+                    // The same framing throughout isolates the cells, gold
+                    // activation plate and expanding front across the road.
+                    let (cols, rows, min) = match label {
+                        "combo-links" => (170..300, 420..440, 110),
+                        "combo-active" => (65..410, 417..448, 800),
+                        _ => (365..625, 620..680, 120),
+                    };
+                    let mut count = 0;
+                    for y in rows {
+                        for x in cols.clone() {
+                            let i = 4 * (y * 960 + x);
+                            let lit = match label {
+                                "combo-links" => b[i + 1] > 185 && b[i + 2] > 185,
+                                "combo-active" => b[i] > 220 && b[i + 1] > 145 && b[i + 2] < 100,
+                                _ => b[i] < 135 && b[i + 1] > 180 && b[i + 2] > 210,
+                            };
+                            if lit && (0..3).any(|k| a[i + k].abs_diff(b[i + k]) > 55) {
+                                count += 1;
+                            }
+                        }
+                    }
+                    println!("{label}: {count} marker pixels");
+                    if count < min {
+                        return Err(format!("missing {label} pixels; fix: check the wrist strip and KO ring in both eyes").into());
                     }
                 } else if label == "contact" || label == "debris" {
                     let mut sparks = 0;

@@ -228,6 +228,22 @@ impl Slab {
 }
 
 #[cfg(feature = "vr")]
+pub fn vr_drive(s: &State) -> impl Iterator<Item = [f32; 8]> {
+    // Center the original 324 × 35 strip on the tracked launcher.
+    let mut items = Vec::with_capacity(40);
+    Hud {
+        team: None,
+        items: &mut items,
+        scale: 1.,
+        origin: [-47. - 162., -17.5],
+        w: 1280.,
+        h: 900.,
+    }
+    .overslop(s, 0.);
+    items.into_iter().map(Item::vr_sprite)
+}
+
+#[cfg(feature = "vr")]
 pub(crate) fn vr_overlay(s: &State) -> Vec<[f32; 8]> {
     let mut items = Vec::with_capacity(if s.choosing { 1200 } else { 100 });
     let mut hud = Hud {

@@ -1,5 +1,5 @@
 struct Bot { at:vec4f, state:vec4f, mark:vec4f, joints:array<vec4f,96> }
-struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,24>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105>, field:vec4f,titan:vec4f,sweep:vec4f }
+struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,24>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105>, field:vec4f,titan:vec4f,sweep:vec4f,drive:vec4f }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var visibility:texture_2d<f32>;
 @group(0) @binding(2) var shade_map:texture_2d<f32>;
@@ -293,6 +293,14 @@ struct Paint {
 // A radial print on the outside of the view leaves the sights clear.
 // Use head angles instead of per-eye screen coordinates.
 fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
+    // A brief wash at the outer angles replaces the desktop zoom. Damage
+    // always takes priority, and the headset projection stays unchanged.
+    let boost=max(view.drive.y,view.drive.w);
+    if boost>0. && view.combat.y<=0. {
+        let outer=1.-smoothstep(.49,.77,dot(ray,toWorld(view.head[2].xyz)));
+        let tint=mix(vec3f(.01,.52,.96),vec3f(1.,.51,.025),view.drive.y);
+        return vec4f(mix(rgb,tint,.16*outer*boost),1.);
+    }
     if view.combat.y<=0. && view.combat.w>=0. {return vec4f(rgb,1.);}
     let side=dot(ray,toWorld(view.head[0].xyz));
     let up=dot(ray,toWorld(view.head[1].xyz));
@@ -434,6 +442,16 @@ fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
             let tips=array<f32,8>(.25,.44,.44,.55,.17,.32,.01,.41);
             let tip=tips[u32(view.gun[3].w)];
             rgb+=elementTint(view.gun[3].w)*flash*flash*.53*smoothstep(tip-.23,tip,p.local.y);
+        }
+        if (model==199. || model==200.) && view.drive.x>0. {
+            // Desktop rig ink in metre-scale local coordinates. Use the
+            // shared head direction to keep the bright rim stable in stereo.
+            let gleam=fract(dot(p.local,vec3f(.4,.8,.6))-tm*.95);
+            let line=1.-smoothstep(.007,.026,abs(gleam-.5));
+            let toward=normalize(view.eye.xyz+toWorld(view.head[3].xyz)-p.world);
+            let edge=1.-smoothstep(.16,.34,abs(dot(toward,n)));
+            let energy=vec3f(.035,.76,.99)*edge*(.46+.42*view.drive.w);
+            rgb+=view.drive.x*(energy+vec3f(1.,.71,.28)*line*(.32+.18*band));
         }
         if p.surface.y== -100. && view.head[3].w>.5 {
             let edges=p.local/clamp(fwidth(p.local),vec3f(.0001),vec3f(.154));

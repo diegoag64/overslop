@@ -9,7 +9,7 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
               @location(6) hull:u32)->Paint {
     let q=point.xz;
     let kind=size.w;
-    if kind==320. || kind==322. {
+    if kind==320. || kind==322. || kind==326. {
         let uv=q*vec2f(.5,-.5)+.5;
         var xy=at.xy+uv*at.zw;
         if size.z==3. {xy.x-=uv.y*at.w*params.x;}
@@ -21,8 +21,14 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
             pos=view.head[3].xyz+view.head[2].xyz*2.2
                 +.0032*((xy.x-640.)*view.head[0].xyz+(505.-xy.y)*view.head[1].xyz);
         }
+        if kind==326. {
+            // Same tracked center and binocular basis as the radar. Preserve
+            // its physical depth so nearer equipment can occlude the strip.
+            pos=panel[3].xyz+vec3f(0.,.17,0.)+.156*view.head[1].xyz
+                +.00081*(xy.x*view.head[0].xyz-xy.y*view.head[1].xyz);
+        }
         var clip=view.clip*vec4f(pos,1.);
-        clip.z=clip.w*.96;
+        if kind!=326. {clip.z=clip.w*.96;}
         return Paint(clip,size.yzz,pos,vec2f(kind,size.x),params,uv,pos);
     }
     let head=view.eye.xyz+toWorld(view.head[3].xyz);
@@ -219,7 +225,7 @@ fn radar(q:vec2f,destination:vec3f)->vec4f{
         let color=powerPaint(Painted(p.world,p.local,vec3f(t,round(p.color.y),p.color.z)));
         return vec4f(color.rgb*color.rgb,color.a);
     }
-    if kind==320. || kind==322. {
+    if kind==320. || kind==322. || kind==326. {
         let paint=printLabel(Overlay(p.clip,p.uv,vec4f(t,p.color.x,round(p.color.y),0.)));
         return vec4f(paint.rgb*paint.rgb,paint.a);
     }

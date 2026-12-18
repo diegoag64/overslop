@@ -16,9 +16,7 @@ pub struct Listener {
     pub head: [f32; 3],
     pub right: [f32; 3],
     pub effects: f32,
-    pub music: f32,
-    pub momentum: f32,
-    pub fighting: bool,
+    pub score: [f32; 3],
     pub down: bool,
     pub menu: bool,
 }
@@ -44,7 +42,9 @@ struct Inbox {
 impl Inbox {
     fn publish(&mut self, listener: Option<Listener>, sounds: &[Sound]) {
         if listener.is_none()
-            || sounds.iter().any(|s| s.name == "deploy")
+            // Wave starts reset old voices. A spatial discharge uses the
+            // same clip and must leave the shot and KO audible.
+            || sounds.iter().any(|s| s.name == "deploy" && s.at.is_none())
             || listener.map(|l| l.menu) != self.listener.map(|l| l.menu)
         {
             self.pending.clear();
@@ -123,23 +123,23 @@ struct Voice {
 struct Mixer {
     clips: Arc<[Clip]>,
     rate: u32,
-    loops: [usize; 3],
-    phases: [f64; 3],
-    gains: [f32; 3],
+    loops: [usize; 4],
+    phases: [f64; 4],
+    gains: [f32; 4],
     voices: [Option<Voice>; 24],
     listener: Option<Listener>,
     fx: f32,
 }
 impl Mixer {
     fn new(clips: Arc<[Clip]>, rate: u32) -> Self {
-        let loops = ["ambient", "score.rhythm", "score.motion"]
+        let loops = ["ambient", "score.rhythm", "score.motion", "score.crown"]
             .map(|name| clips.iter().position(|c| c.name == name).unwrap());
         Self {
             clips,
             rate,
             loops,
-            phases: [0.; 3],
-            gains: [0.; 3],
+            phases: [0.; 4],
+            gains: [0.; 4],
             voices: [None; 24],
             listener: None,
             fx: 0.,
@@ -152,7 +152,7 @@ impl Mixer {
         }
         self.listener = inbox.listener;
         let Some(scene) = self.listener else {
-            self.gains = [0.; 3];
+            self.gains = [0.; 4];
             self.fx = 0.;
             return;
         };
@@ -192,20 +192,16 @@ impl Mixer {
             out.fill(T::from_sample(0.));
             return;
         };
-        let music = if scene.down { 0. } else { scene.music };
+        let [rhythm, motion, crown] = scene.score;
         let targets = [
             if scene.down || scene.menu {
                 0.
             } else {
                 scene.effects * 0.64
             },
-            music
-                * (if scene.fighting && !scene.menu {
-                    0.21
-                } else {
-                    0.115
-                } + 0.035 * scene.momentum),
-            music * (0.024 + 0.09 * scene.momentum),
+            rhythm,
+            motion,
+            crown,
         ];
         let smooth = 1. / (0.018 * self.rate as f32);
         for frame in out.chunks_exact_mut(channels) {
@@ -429,6 +425,7 @@ mod tests {
                 "land",
                 "splash",
                 "deploy",
+                "overslop",
                 "hurt",
                 "fall",
                 "incoming",
@@ -510,13 +507,12 @@ mod tests {
         mixer.receive(&mut bus);
         mixer.render(&mut pcm, 2);
         assert!(pcm.iter().all(|&v| v == 0));
-        for i in 0..3 {
+        for i in 0..mixer.loops.len() {
             mixer.phases[i] = mixer.clips[mixer.loops[i]].len() as f64 - 1.;
         }
         bus.publish(
             Some(Listener {
-                fighting: true,
-                music: 1.,
+                score: [0.21, 0.09, 0.095],
                 ..Default::default()
             }),
             &[],
@@ -525,6 +521,7 @@ mod tests {
         mixer.render(&mut pcm, 2);
         assert!(pcm.iter().any(|&v| v.abs() > 30));
         assert_eq!(mixer.phases[1], mixer.phases[2]);
+        assert_eq!(mixer.phases[1], mixer.phases[3]);
         assert!(pcm.as_chunks::<2>().0.iter().any(|p| p[0] != p[1]));
     }
 }

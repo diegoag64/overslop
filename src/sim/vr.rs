@@ -80,19 +80,7 @@ impl Arsenal {
         s.time = s.time.wrapping_add(1);
         s.round_age = s.round_age.saturating_add(1);
         s.events = 0;
-        if body.grounded && !prev.grounded && prev.vz < -4. {
-            s.events |= 4;
-        }
-        if body.dodging() && !prev.dodging() {
-            s.events |= 2;
-        }
-        if body.tether.is_some() && prev.tether.is_none() {
-            s.events |= 16;
-        }
-        if body.mode() == "SLIDE" && prev.mode() != "SLIDE" {
-            s.events |= 32;
-        }
-        s.link_motion(prev);
+        s.motion_events(prev);
         crate::powers::tick_from(s, cast, Some(launch));
         s.advance_defense([prev.x, prev.y]);
         s.apply_mods(prev.mode() == "WALL RUN");
@@ -114,9 +102,14 @@ impl Arsenal {
         }
         None
     }
-    pub fn fields(&self) -> [[f32; 4]; 3] {
+    pub fn fields(&self) -> [[f32; 4]; 4] {
         let [titan, sweep] = self.0.horde.imprint();
-        [crate::powers::uniform(&self.0), titan, sweep]
+        let drive = if self.0.health > 0 && self.0.drive.active > 0 {
+            crate::render::momentum(&self.0)
+        } else {
+            [0.; 4]
+        };
+        [crate::powers::uniform(&self.0), titan, sweep, drive]
     }
     pub fn finish(&mut self, before: &Horde, damage: u32) -> bool {
         let s = &mut self.0;

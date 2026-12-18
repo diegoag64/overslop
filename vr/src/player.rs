@@ -65,13 +65,21 @@ impl Player {
         let (s, c) = self.yaw.sin_cos();
         let p = input.head.position;
         let r = input.head.right();
+        let score = if self.combat.started && self.combat.health == 0 {
+            [0.; 3]
+        } else if menu {
+            [0.045, 0.026, 0.]
+        } else if self.combat.started {
+            rogue_shooter_exact::audio::score_gains(&self.combat)
+        } else {
+            let speed = (self.body.fov * 8.).clamp(0., 1.);
+            [0.115 + 0.035 * speed, 0.024 + 0.09 * speed, 0.]
+        };
         super::audio::Listener {
             head: [ox + c * p.x - s * p.z, oy - s * p.x - c * p.z, oz + p.y],
             right: [c * r.x - s * r.z, -s * r.x - c * r.z, r.y],
             effects: f32::from(levels[0]) * 0.25,
-            music: f32::from(levels[1]) * 0.25,
-            momentum: (self.body.fov * 8.).clamp(0., 1.),
-            fighting: self.combat.active(),
+            score: score.map(|gain| gain * f32::from(levels[1]) * 0.25),
             down: self.combat.started && self.combat.health == 0,
             menu,
         }
@@ -484,6 +492,70 @@ mod tests {
             player.body
         };
         assert_eq!(walk(90), walk(120));
+    }
+
+    #[test]
+    fn overslop_slide_jump_dodge_activates_once_and_freezes_without_focus() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.combat.start(&p.body);
+        p.update(&input, true, 1, 0);
+        input.hands[0].stick.y = 1.;
+        let mut cues = 0;
+        for frame in 1..=44 {
+            input.hands[0].buttons = match frame {
+                1 => XrButton::Stick.bit(),
+                30 => XrButton::Squeeze.bit(),
+                _ => 0,
+            };
+            input.hands[1].buttons = match frame {
+                33 => XrButton::Secondary.bit(),
+                38 => XrButton::Squeeze.bit(),
+                _ => 0,
+            };
+            p.update(&input, true, 1, frame * 17_000_000);
+            if frame == 32 {
+                assert_eq!(p.combat.drive.links(), 1);
+            }
+            if frame == 36 {
+                assert_eq!(p.combat.drive.links(), 2);
+            }
+            if p.feedback.sounds.iter().any(|cue| cue.name == "overslop") {
+                cues += 1;
+                assert!(p.feedback.pulses.iter().all(Option::is_some));
+            }
+        }
+        assert_eq!(cues, 1);
+        let active = p.combat.drive;
+        let duration = rogue_shooter_exact::drive::DURATION;
+        assert!((duration - 7..duration).contains(&active.active));
+        assert!(p.listener(&input, [4; 3], false).score[2] > 0.);
+        assert_eq!(p.listener(&input, [4; 3], true).score[2], 0.);
+        p.update(&input, false, 2, 900_000_000);
+        assert_eq!(p.combat.drive, active);
+        assert!(p.feedback.sounds.is_empty());
+    }
+
+    #[test]
+    fn overslop_launch_plate_is_distinct_from_a_fast_jump() {
+        let mut p = Player::default();
+        p.combat.start(&p.body);
+        for (vz, speed, links) in [
+            (8., 4., 0),
+            (0., 0., 0),
+            (8., 8., 1),
+            (0., 0., 1),
+            (23., 8., 2),
+        ] {
+            p.body.vz = vz;
+            p.body.vy = speed;
+            p.combat.step(&p.body);
+            assert_eq!(p.combat.drive.links(), links);
+        }
+        for _ in 0..rogue_shooter_exact::drive::WINDOW {
+            p.combat.step(&p.body);
+        }
+        assert_eq!(p.combat.drive.links(), 0);
     }
 
     #[test]
@@ -1088,6 +1160,37 @@ mod combat_tests {
             p.combat.horde.remaining() > 9,
             "wave two must start after the clear"
         );
+    }
+    #[test]
+    fn overslop_ko_pulses_once_and_only_damages_nearby_bots() {
+        let (mut p, mut input) = setup();
+        p.combat.horde = Default::default();
+        p.combat.drive.active = 120;
+        for (b, x) in p.combat.horde.bots.iter_mut().zip([0., 2., 8.]) {
+            b.kind = 2;
+            b.x = x;
+            b.y = 5.;
+            b.z = p.body.eye() + 0.10 - b.height() / 2.;
+            b.hp = if x == 0. { 1 } else { 100 };
+            b.max_hp = b.hp;
+        }
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        p.update(&input, true, 1, 51_000_000);
+        assert_eq!(
+            p.combat.horde.bots.each_ref().map(|b| b.hp)[..3],
+            [0, 74, 100]
+        );
+        assert_eq!(p.combat.drive.pulse, rogue_shooter_exact::drive::PULSE);
+        assert!(p
+            .feedback
+            .sounds
+            .iter()
+            .any(|s| s.name == "deploy" && s.at.is_some()));
+        assert_eq!(p.feedback.pulses[0].unwrap().ms, 82);
+        input.hands[1].buttons = 0;
+        p.update(&input, true, 1, 68_000_000);
+        assert!(!p.feedback.sounds.iter().any(|s| s.name == "deploy"));
+        assert!(p.feedback.pulses[0].is_none());
     }
     #[test]
     fn arc_comet_chains_from_the_muzzle() {
