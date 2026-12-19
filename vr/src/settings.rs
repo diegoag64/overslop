@@ -421,7 +421,16 @@ impl Menu {
             );
         }
         if self.controls {
-            canvas.text(55, 510, "USED BUTTONS SWAP ACTIONS", green);
+            canvas.text(
+                55,
+                510,
+                if self.row == crate::controls::SPRINT {
+                    "DOUBLE TAP FOR TACTICAL SPRINT"
+                } else {
+                    "USED BUTTONS SWAP ACTIONS"
+                },
+                green,
+            );
             for (i, (label, value)) in [
                 ("Start / Build", "A"),
                 ("Cast power", if self.frame { "D-pad up" } else { "Left Y" }),

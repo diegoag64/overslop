@@ -107,6 +107,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "punch-impact",
         "punch-follow",
         "melee-fang",
+        "defense-ready",
+        "defense-recovery",
+        "defense-tactical",
+        "defense-guard",
     ]
     .into_iter()
     .enumerate()
@@ -595,8 +599,28 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label.starts_with("punch-") || label == "melee-fang" {
             melee_pose(basin, &mut pair, label)?;
         }
+        if label.starts_with("defense-") {
+            defense_pose(basin, &mut pair, label)?;
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if label.starts_with("defense-") {
+            let p = &basin.player;
+            let ok = match label {
+                "defense-ready" => p.combat.barrier == 0,
+                "defense-recovery" => p.combat.health == 30 && p.combat.barrier == 22,
+                "defense-tactical" => {
+                    p.body.mode() == "TAC SPRINT" && basin.last_view.unwrap().0.tactical
+                }
+                _ => p.combat.barrier == p.combat.stored_shield() + 8,
+            };
+            if !ok {
+                return Err(format!(
+                    "unexpected state at {label}. fix: check sprint taps, shield and guard timers"
+                )
+                .into());
+            }
+        }
         if label.starts_with("punch-") {
             let c = &basin.player.combat;
             let expect = if label == "punch-ready" { 100 } else { 58 };
@@ -652,6 +676,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 | "map-route"
                 | "crosswind-duel"
                 | "punch-impact"
+                | "defense-tactical"
         ) {
             let shot = spectator::Snapshot::capture(basin, &pair);
             let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
@@ -819,6 +844,35 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
         }
+        if label.starts_with("defense-") {
+            for (eye, pixels) in images.iter().enumerate() {
+                // Fixed hand pose, two projections. Sample only the shield
+                // and module row, clear of the cyan OVERSLOP strip below.
+                let x = if eye == 0 { 138 } else { 71 };
+                let count = |width: usize, top: usize, lit: fn(u8, u8, u8) -> bool| {
+                    (top..top + 22)
+                        .flat_map(|y| (x..x + width).map(move |x| 4 * (y * 960 + x)))
+                        .filter(|&i| lit(pixels[i], pixels[i + 1], pixels[i + 2]))
+                        .count()
+                };
+                let gold = |r, g, b| r > 210 && g > 140 && b < 100;
+                let guard = count(265, 390, gold);
+                let tac = count(36, 457, gold);
+                let heal = count(265, 390, |r, g, b| {
+                    g > 170 && g.saturating_sub(b) > 45 && g.saturating_sub(r) > 50
+                });
+                let shield = count(265, 390, |r, g, b| g > 174 && b > 184 && r < 160);
+                let ok = match label {
+                    "defense-tactical" => heal > 600 && tac > 300,
+                    "defense-guard" => shield > 700 && guard > 350 && tac < 100,
+                    _ => heal > 300 && shield > 600 && guard < 100 && tac < 100,
+                };
+                println!("{label}: {} marker pixels in eye {eye} (health {heal}, shield {shield}, guard {guard}, tactical {tac})",heal+shield+guard+tac);
+                if !ok {
+                    return Err(format!("missing {label} indicators in eye {eye}. fix: check the tracked defense row and tactical badge").into());
+                }
+            }
+        }
         if label == "map-route" {
             // At the scripted destination the gold diamond is just above
             // the right-hand shopfront. Count the core, excluding the label.
@@ -845,6 +899,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             && !label.starts_with("crosswind-")
             && !label.starts_with("punch-")
             && label != "melee-fang"
+            && !label.starts_with("defense-")
             && !label.starts_with("combo-")
             && !label.starts_with("map-")
             && !label.starts_with("pause")
@@ -1103,6 +1158,63 @@ fn smooth_locomotion_between_ticks_keeps_tracking_live() {
         }
         assert_eq!(b.player.tick, 60);
     }
+}
+
+fn defense_pose(b: &mut Basin, pair: &mut StereoFrame, label: &str) -> Result<()> {
+    use exact_game_core::math::Vec3;
+    use host::input::XrButton;
+    use rogue_shooter_exact::build::defense::*;
+    let submissions = pair.submissions;
+    *pair = synthetic();
+    pair.submissions = submissions;
+    for hand in &mut pair.input.hands {
+        hand.active = true;
+        hand.tracked = true;
+    }
+    pair.input.hands[0].grip.position = Vec3::new(-0.23, -0.28, -0.49);
+    pair.input.hands[1].grip.position = Vec3::new(0.27, -0.25, -0.44);
+    b.player = Default::default();
+    let p = &mut b.player;
+    p.combat.start(&p.body);
+    let (slots, last) = match label {
+        "defense-tactical" => ([PACEMAKER, SIPHON], 65),
+        "defense-guard" => ([DYNAMO, BACKFEED], 15),
+        _ => ([MEND, FAILSAFE], 3),
+    };
+    for slot in slots {
+        p.combat.defense.rank[slot] = 1;
+    }
+    if label == "defense-recovery" {
+        p.combat.health = 40;
+        p.combat.arsenal.state_mut().hurt = 30;
+        let before = p.combat.horde;
+        p.combat.arsenal.finish(&before, 10);
+        for _ in 0..95 {
+            p.combat.step(&p.body);
+        }
+    } else if label == "defense-guard" {
+        p.combat.perks |= 1 << 4;
+        p.combat.power = 2;
+        p.combat.barrier = 14;
+    }
+    for i in 0..=last {
+        pair.time = xr::Time::from_nanos(b.previous.unwrap_or_default() + 11_111_111);
+        if label == "defense-tactical" {
+            pair.input.hands[0].stick.y = f32::from(i > 0);
+            pair.input.hands[0].buttons = if matches!(i, 2 | 14) {
+                XrButton::Stick.bit()
+            } else {
+                0
+            };
+        }
+        if label == "defense-guard" {
+            pair.input.hands[1].buttons = if i == 4 { XrButton::Squeeze.bit() } else { 0 };
+        }
+        if i < last {
+            b.frames(pair, true)?;
+        }
+    }
+    Ok(())
 }
 
 fn melee_pose(b: &mut Basin, pair: &mut StereoFrame, label: &str) -> Result<()> {

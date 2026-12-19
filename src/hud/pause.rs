@@ -376,7 +376,7 @@ impl PauseSheet {
                 let [jump, sprint, next, prev, reload, slide, dodge] = self.keys;
                 for (i, (key, label)) in [
                     ("L STICK", "MOVE"),
-                    (sprint, "SPRINT"),
+                    (sprint, "SPRINT / 2X TACTICAL"),
                     (jump, "JUMP / MANTLE"),
                     (slide, "SLIDE"),
                     (dodge, "DODGE"),

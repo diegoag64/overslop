@@ -38,6 +38,7 @@ impl Player {
         elapsed: i64,
         actions: crate::controls::Actions,
         anchor: [f32; 3],
+        gain: f32,
     ) -> View {
         let [left, right] = input.hands;
         let gun = active && right.tracked && right.active;
@@ -49,19 +50,6 @@ impl Player {
             self.yaw = session.live.players[0].pawn.yaw - heading;
         }
         let stick = left.stick;
-        let length = stick.x.hypot(stick.y);
-        if !hand || length < 0.18 {
-            self.walk_ready = hand;
-            self.sprinting = false;
-        } else if self.walk_ready && actions.pressed[SPRINT] {
-            self.sprinting = !self.sprinting;
-        }
-        let gain = if self.walk_ready && length > 0.18 {
-            let speed = if self.sprinting { 0.65 } else { 0.45 };
-            (length.min(1.) - 0.18) / 0.82 * speed / length
-        } else {
-            0.
-        };
         let fire = gun && right.down(XrButton::Trigger);
         self.fire_ready = gun && (!fire || self.fire_ready);
         let pull = hand && left.down(XrButton::Trigger);
@@ -86,7 +74,8 @@ impl Player {
             let view = self.view(anchor, right, gun);
             let mut step = std::mem::take(&mut self.practice_input);
             step.yaw = self.yaw + heading;
-            step.sprint = self.sprinting;
+            // Crosswind gives sprint and tactical the same top speed.
+            step.sprint = matches!(self.pace, Pace::Sprint(_) | Pace::Tactical);
             step.movement = [stick.x * gain, stick.y * gain];
             if step.fire.is_none() && fire && self.fire_ready {
                 let (start, dir) = self.combat.barrel(&view);

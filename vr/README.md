@@ -42,7 +42,7 @@ locally without a lobby or server.
 | Input | Action |
 | --- | --- |
 | Left stick | Walk relative to head direction, up to 2.52 m/s on level ground |
-| Left stick click while moving | Sprint up to 6.24 m/s. Click again or center the stick to walk |
+| Left stick click while moving | Click once to sprint, twice quickly for tactical sprint. Click again or center the stick to walk |
 | Left grip | Slide while running |
 | Right grip | Dodge |
 | X | Jump. Tap for a short hop or hold for more height |
@@ -69,11 +69,33 @@ mechanical grapple launcher on the left. To restore the original gloves,
 pause, choose **Options**, change **Hands** to **Gloves** and press A. This preference is
 independent of the graphics preset and leaves the controls unchanged.
 
+### Tactical sprint
+
+Move the left stick and double-tap **Sprint** within about a quarter
+second. A stronger pulse confirms the second tap. Keep moving without
+holding the button. Click again or center the stick to stop sprinting.
+The double tap follows your Sprint binding, including on the right hand.
+
+On level ground in the Basin, ordinary sprint reaches 6.24 m/s. Tactical
+sprint reaches 13.2 m/s at full deflection, fast enough to earn a running
+jump link and advance Pacemaker without a slide. Crosswind Practice uses
+its own 12.8 m/s limit. The gold **TAC** tab beside your credits marks
+tactical sprint during Basin combat.
+
+### Wrist indicators
+
 The first nine bots arrive one second into solo play. Subsequent rounds start automatically.
 Raise the launcher to see the radar, round and credits. The lower row shows
 kills until you buy a power, then its cooldown and readiness. The top of the radar follows your gaze. Red
 chevrons mark distant targets. They turn gold during a windup. Wounded
 bots show a health bar. The enemy director uses the tracked head pose.
+
+The strip above OVERSLOP shows your installed defenses and their progress.
+Mend and Dynamo count down until recovery starts. Pacemaker tracks metres
+above 9 m/s and Siphon counts kills toward the next heal. Backfeed follows
+the power cooldown. Failsafe shows seconds until it can protect you again.
+Stored shield and temporary dodge guard share a cell. The gold guard bar
+drains as the extra protection expires.
 
 The segmented strip by your right hand tracks your 100 HP. Incoming damage
 flashes at the edge of your vision. After a solo defeat, the results sheet
@@ -411,7 +433,7 @@ and transfer, but excludes SteamVR, OBS and streaming.
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
-The spectator gallery shows ten 16:9 captures from the desktop camera.
+The spectator gallery shows eleven 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the

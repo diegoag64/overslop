@@ -574,9 +574,10 @@ pub fn instances(
         .punches
         .last()
         .is_some_and(|(age, _)| *age < 14);
+    let roam_sprint = !combat.started && view.tactical;
     if let Some(hand) = view
         .left
-        .filter(|_| !menu && !striking && (combat.running() || waypoint.is_some()))
+        .filter(|_| !menu && !striking && (combat.running() || waypoint.is_some() || roam_sprint))
     {
         let [a, b, d, _] = hand[3];
         let mut wrist = basin(a, b, d);
@@ -588,25 +589,39 @@ pub fn instances(
             wrist[2] -= 0.16;
             out.push(313., wrist, 0., ZERO, ZERO);
             out.text(wrist, 0., &format!("{} HP", combat.health), 314., 0.);
-            out.text(wrist, 0., "A SCORES", 314., 1.);
+            out.text(
+                wrist,
+                0.,
+                if view.tactical {
+                    "TAC SPRINT"
+                } else {
+                    "A SCORES"
+                },
+                314.,
+                1.,
+            );
         }
         if arena.is_none()
             && d > 0.29
             && combat.running()
             && (!casting || combat.drive.active > 0 || combat.drive.window > 0)
         {
-            for [x, y, w, h, color, alpha, shape, angle] in vr::vr_drive(combat) {
+            for [x, y, w, h, color, alpha, shape, angle] in vr::vr_wrist(combat, view.tactical) {
                 out.push(326., [x, y, w], h, [color, alpha, shape], [angle, 0., 0.]);
             }
         }
-        if d > 0.29 && !casting && (combat.active() || waypoint.is_some()) {
-            out.push(
-                305.,
-                wrist,
-                0.,
-                waypoint.map_or(ZERO, |[x, y]| [x, y, 1.]),
-                ZERO,
-            );
+        if d > 0.29 && !casting && (combat.active() || waypoint.is_some() || roam_sprint) {
+            if roam_sprint && waypoint.is_none() {
+                wrist[2] -= 0.16;
+            } else {
+                out.push(
+                    305.,
+                    wrist,
+                    0.,
+                    waypoint.map_or(ZERO, |[x, y]| [x, y, 1.]),
+                    ZERO,
+                );
+            }
             let status = if combat.started {
                 format!("R{}  {} CR", combat.wave, combat.credits)
             } else {
@@ -620,7 +635,9 @@ pub fn instances(
                 3 => "STORM",
                 _ => "A BUILD",
             };
-            let info = if !combat.started {
+            let info = if roam_sprint {
+                "TAC SPRINT".into()
+            } else if !combat.started {
                 "A START".into()
             } else if combat.power == 0 {
                 format!("{} KO  {power}", combat.kills)
@@ -709,6 +726,29 @@ pub fn instances(
 mod tests {
     use super::*;
     use rogue_shooter_exact::{enemies::Horde, motion::Motion, world};
+
+    #[test]
+    fn wrist_defense_shows_live_module_timers_and_shield() {
+        use rogue_shooter_exact::build::defense::{DYNAMO, MEND};
+        let mut c = Combat::default();
+        c.start(&Motion::default());
+        let labels = |c: &Combat| {
+            vr::vr_wrist(c, false)
+                .filter(|s| s[1] < -17.5 && s[6] >= 32.)
+                .map(|s| s[6] as u8 as char)
+                .collect::<String>()
+        };
+        assert_eq!(labels(&c), "");
+        c.health = 45;
+        c.barrier = 6;
+        c.defense.rank[MEND] = 1;
+        c.defense.rank[DYNAMO] = 1;
+        assert_eq!(labels(&c), "6SHIELDMEND4SDYNAMO3S");
+        for _ in 0..61 {
+            c.step(&Motion::default());
+        }
+        assert_eq!(labels(&c), "6SHIELDMEND3SDYNAMO2S");
+    }
 
     #[test]
     fn chained_hits_keep_the_damage_at_each_contact_after_a_kill() {

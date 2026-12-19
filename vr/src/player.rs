@@ -27,12 +27,68 @@ pub struct Player {
     pending_jump: bool,
     pending_slide: bool,
     pending_dodge: bool,
-    sprinting: bool,
-    walk_ready: bool,
+    pace: Pace,
     fire_ready: bool,
     hook_ready: bool,
     power_ready: bool,
     pending_cast: Option<Cast>,
+}
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Pace {
+    // Require a neutral stick after tracking loss or a menu.
+    #[default]
+    Blocked,
+    Walk,
+    Sprint(u32),
+    Tactical,
+}
+
+impl Player {
+    fn movement_gain(&mut self, input: &XrInput, active: bool, press: bool) -> f32 {
+        let left = input.hands[0];
+        let length = left.stick.x.hypot(left.stick.y);
+        if !active
+            || !left.active
+            || !left.tracked
+            || self.combat.started && self.combat.health == 0
+        {
+            self.pace = Pace::Blocked;
+            return 0.;
+        }
+        if length <= 0.18 {
+            self.pace = Pace::Walk;
+            return 0.;
+        }
+        if self.pace == Pace::Blocked {
+            return 0.;
+        }
+        let hand = self.controls.bindings.hand(SPRINT);
+        if !input.hands[hand].active || !input.hands[hand].tracked {
+            self.pace = Pace::Walk;
+        } else if press {
+            // Match the game's 16-tick double tap. Latch both running
+            // speeds so the player never has to hold a stick click.
+            self.pace = match self.pace {
+                Pace::Walk => {
+                    self.feedback.pulse(hand, 0.2, 24);
+                    Pace::Sprint(self.tick)
+                }
+                Pace::Sprint(start) if self.tick.wrapping_sub(start) < 16 => {
+                    self.feedback.pulse(hand, 0.46, 48);
+                    Pace::Tactical
+                }
+                _ => Pace::Walk,
+            };
+        }
+        // The deliberate double click unlocks the game's full analog range.
+        let scale = match self.pace {
+            Pace::Blocked => 0.,
+            Pace::Walk => 0.45,
+            Pace::Sprint(_) => 0.65,
+            Pace::Tactical => 1.,
+        };
+        (length.min(1.) - 0.18) / 0.82 * scale / length
+    }
 }
 #[derive(Clone, Copy)]
 pub struct Hook {
@@ -44,6 +100,7 @@ pub struct Hook {
 }
 #[derive(Clone, Copy)]
 pub struct View {
+    pub tactical: bool,
     pub origin: [f32; 4],
     pub gun: [[f32; 4]; 4],
     pub weapon: Option<usize>,
@@ -107,8 +164,7 @@ impl Player {
         self.pending_jump = false;
         self.pending_slide = false;
         self.pending_dodge = false;
-        self.sprinting = false;
-        self.walk_ready = false;
+        self.pace = Pace::Blocked;
         self.fire_ready = false;
     }
     fn cancel_hook(&mut self) {
@@ -138,7 +194,7 @@ impl Player {
         self.start_ready = false;
         self.controls.reset();
         self.fire_ready = false;
-        self.walk_ready = false;
+        self.pace = Pace::Blocked;
         self.hook_ready = false;
         self.power_ready = false;
         self.practice_input = Default::default();
@@ -182,6 +238,7 @@ impl Player {
             self.pending_slide = false;
             self.pending_dodge = false;
             self.pending_cast = None;
+            self.pace = Pace::Blocked;
             self.controls.reset();
             self.combat.disarm();
             self.board
@@ -219,8 +276,9 @@ impl Player {
             }
         }
         self.sample_jab(input, now, anchor, active && actions.turn == 0.);
+        let gain = self.movement_gain(input, active, actions.pressed[SPRINT]);
         if self.combat.practice.is_some() {
-            return self.update_practice(input, active, elapsed, actions, anchor);
+            return self.update_practice(input, active, elapsed, actions, anchor, gain);
         }
         if tracked {
             if start && self.start_ready && !self.combat.running() {
@@ -296,12 +354,6 @@ impl Player {
                 }
                 self.hook_ready = !held;
             }
-            let length = stick.x.hypot(stick.y);
-            if !walking {
-                self.walk_ready = false;
-            } else if length < 0.18 {
-                self.walk_ready = true;
-            }
             let alive = !self.combat.started || self.combat.health > 0;
             let available = |action| {
                 let hand = input.hands[self.controls.bindings.hand(action)];
@@ -311,22 +363,6 @@ impl Player {
             self.pending_jump = available(JUMP) && (self.pending_jump || actions.pressed[JUMP]);
             self.pending_slide = available(SLIDE) && (self.pending_slide || actions.pressed[SLIDE]);
             self.pending_dodge = available(DODGE) && (self.pending_dodge || actions.pressed[DODGE]);
-            if !available(SPRINT) || !self.walk_ready || length < 0.18 {
-                self.sprinting = false;
-            } else if actions.pressed[SPRINT] {
-                self.sprinting = !self.sprinting;
-                if self.sprinting {
-                    self.feedback
-                        .pulse(self.controls.bindings.hand(SPRINT), 0.2, 24);
-                }
-            }
-            let gain = if self.walk_ready && length > 0.18 {
-                // 2.52 m/s walking and 6.24 m/s running at full deflection.
-                let scale = if self.sprinting { 0.65 } else { 0.45 };
-                ((length.min(1.) - 0.18) / 0.82) * scale / length
-            } else {
-                0.
-            };
             let forward = input.head.forward();
             let yaw = self.yaw + forward.x.atan2(-forward.z);
             // Feed the original collision controller at 60 Hz even at 90/120 Hz.
@@ -351,6 +387,7 @@ impl Player {
                 );
                 if let Some(body) = self.combat.transfer.take() {
                     self.body = body;
+                    self.pace = Pace::Blocked;
                     self.history.reset();
                     self.jab.reset();
                     self.sweep.reset();
@@ -365,7 +402,7 @@ impl Player {
                     self.pending_jump = false;
                     self.pending_slide = false;
                     self.pending_dodge = false;
-                    self.sprinting = false;
+                    self.pace = Pace::Blocked;
                     self.body.vx = 0.;
                     self.body.vy = 0.;
                     continue;
@@ -388,7 +425,8 @@ impl Player {
                     yaw,
                     side: stick.x * gain,
                     forward: stick.y * gain,
-                    sprint: self.sprinting,
+                    sprint: matches!(self.pace, Pace::Sprint(_)),
+                    tactical: self.pace == Pace::Tactical,
                     slide: std::mem::take(&mut self.pending_slide),
                     slide_held: actions.slide_held && walking,
                     dodge: std::mem::take(&mut self.pending_dodge),
@@ -426,7 +464,6 @@ impl Player {
                     .movement(before, self.body, &mut self.stride, self.tick);
             }
         } else {
-            self.walk_ready = false;
             self.body.vx = 0.;
             self.body.vy = 0.;
             self.remainder = 0;
@@ -489,6 +526,7 @@ impl Player {
         gun[1][3] = arsenal.reload() as f32 / 104.;
         gun[2][3] = self.combat.barrier as f32 / 30.;
         View {
+            tactical: self.pace == Pace::Tactical,
             origin,
             hook: None,
             board: None,
@@ -774,6 +812,117 @@ mod tests {
             assert!(!p.body.grounded);
         }
     }
+    #[test]
+    fn tactical_sprint_double_click_scores_a_running_jump_at_both_cadences() {
+        for hz in [90, 120] {
+            let mut p = Player::default();
+            let mut input = hands();
+            p.combat.start(&p.body);
+            for i in 0..=hz / 2 {
+                input.hands[0].stick.y = f32::from(i > 0);
+                input.hands[0].buttons = if i == 1 || i == hz / 6 {
+                    XrButton::Stick.bit()
+                } else {
+                    0
+                };
+                input.hands[1].buttons = if i == hz / 2 - 5 {
+                    XrButton::Secondary.bit()
+                } else {
+                    0
+                };
+                p.update(&input, true, 1, i * 1_000_000_000 / hz);
+                if i == hz / 2 - 6 {
+                    assert_eq!(p.body.mode(), "TAC SPRINT", "{hz} Hz");
+                }
+            }
+            assert_eq!(p.combat.drive.links(), 1);
+            assert!(!p.body.grounded);
+        }
+    }
+
+    #[test]
+    fn tactical_sprint_can_charge_pacemaker_from_standing() {
+        use rogue_shooter_exact::build::defense::PACEMAKER;
+        let mut p = Player::default();
+        let mut input = hands();
+        p.combat.start(&p.body);
+        // Leave the spawn road clear for an uninterrupted 30 m run.
+        p.combat.horde = Default::default();
+        p.combat.wait = 300;
+        p.combat.defense.rank[PACEMAKER] = 1;
+        p.combat.health = 50;
+        for i in 0..=180 {
+            input.hands[0].stick.y = f32::from(i > 0);
+            input.hands[0].buttons = if matches!(i, 1 | 8) {
+                XrButton::Stick.bit()
+            } else {
+                0
+            };
+            p.update(&input, true, 1, i * 16_666_667);
+            if i == 120 {
+                assert_eq!(p.combat.health, 50);
+            }
+        }
+        assert_eq!(p.combat.health, 53);
+    }
+
+    #[test]
+    fn sprint_rebind_and_cancellation_do_not_leak_taps() {
+        for cancel in ["click", "center", "pause", "focus", "lost", "timeout"] {
+            let mut p = Player::default();
+            // Move sprint to the right grip and check that the feedback follows.
+            let keys = p.controls.bindings;
+            p.controls.bindings.change(SPRINT, 5, keys);
+            let mut input = hands();
+            p.update(&input, true, 1, 0);
+            input.hands[0].stick.y = 1.;
+            for i in 1..=26 {
+                let second = if cancel == "timeout" { 20 } else { 6 };
+                input.hands[1].buttons = if i == 1 || i == second || (i == 10 && cancel == "click")
+                {
+                    XrButton::Squeeze.bit()
+                } else {
+                    0
+                };
+                input.hands[1].tracked = cancel != "lost" || i != 9;
+                input.hands[0].stick.y = f32::from(cancel != "center" || i != 9);
+                let time = i * 16_666_667;
+                if cancel == "pause" && i == 9 {
+                    p.paused(&input, 1, time);
+                    continue;
+                }
+                let view = p.update(&input, cancel != "focus" || i != 9, 1, time);
+                if i == second && cancel != "timeout" {
+                    assert!(view.tactical);
+                    assert!(p.feedback.pulses[1].unwrap().strength > 0.4);
+                }
+                if i >= 10 {
+                    assert!(!view.tactical, "{cancel}");
+                }
+            }
+            assert!(p.body.speed() <= 2.53, "{cancel}");
+        }
+    }
+
+    #[test]
+    fn crosswind_double_click_uses_the_arenas_own_speed_cap() {
+        use rogue_shooter_exact::crosswind::{Difficulty, Mode, COUNTDOWN};
+        let mut p = Player::practice(Mode::Teams, Difficulty::Standard);
+        p.combat.practice.as_mut().unwrap().live.tick = COUNTDOWN;
+        let mut input = hands();
+        for i in 0..=28 {
+            input.hands[0].stick.y = f32::from(i > 0);
+            input.hands[0].buttons = if matches!(i, 3 | 9) {
+                XrButton::Stick.bit()
+            } else {
+                0
+            };
+            p.update(&input, true, 1, i * 16_666_667);
+        }
+        let v = p.combat.practice.as_ref().unwrap().live.players[0].pawn.vel;
+        assert!((v.x.hypot(v.y) - 12.8).abs() < 0.1, "{v:?}");
+    }
+
     #[test]
     fn sprint_click_latches_for_one_run() {
         let mut p = Player::default();

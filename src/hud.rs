@@ -232,18 +232,25 @@ impl Slab {
 }
 
 #[cfg(feature = "vr")]
-pub fn vr_drive(s: &State) -> impl Iterator<Item = [f32; 8]> {
-    // Center the original 324 × 35 strip on the tracked launcher.
-    let mut items = Vec::with_capacity(40);
-    Hud {
+pub fn vr_wrist(s: &State, tactical: bool) -> impl Iterator<Item = [f32; 8]> {
+    // Keep the short one- and two-cell defense rows centered over the
+    // original 324 × 35 combo meter on the tracked launcher.
+    let mut items = Vec::with_capacity(88);
+    let mut hud = Hud {
         team: None,
         items: &mut items,
         scale: 1.,
         origin: [-47. - 162., -17.5],
         w: 1280.,
         h: 900.,
+    };
+    hud.overslop(s, 0.);
+    hud.defense_strip(s, -33., Some(47. + 162.));
+    if tactical {
+        // The round and credits panel occupies the middle 208 units.
+        hud.slab(47., 45., 54., 32., GOLD);
+        hud.centered(74., 51., 18., INK, "TAC");
     }
-    .overslop(s, 0.);
     items.into_iter().map(Item::vr_sprite)
 }
 
@@ -645,7 +652,7 @@ impl Hud<'_> {
             5,
         );
         self.overslop(s, y - 64.);
-        self.defense_strip(s, y - 94.);
+        self.defense_strip(s, y - 94., None);
         let ready = 1. - p.dodge_cooldown as f32 / 42.;
         self.meter([165., y + 40., 73., 9.], ready, CYAN, 1);
         self.label(

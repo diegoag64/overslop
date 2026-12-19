@@ -2,7 +2,7 @@
 use super::*;
 pub use crate::grapple::vr_grip;
 pub use crate::hud::pause::{MapTarget, PausePage, PauseSheet};
-pub use crate::hud::vr_drive;
+pub use crate::hud::vr_wrist;
 pub use crate::hud::{arena_overlay, shop_step, visible_head};
 pub use crate::punch::{Contact as PunchContact, Strike};
 pub use crate::render::prints::atmosphere;
