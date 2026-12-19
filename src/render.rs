@@ -330,6 +330,8 @@ struct Art {
     sky: Batch,
     #[cfg(studio_preview)]
     winter: winter::Art,
+    #[cfg(studio_preview)]
+    drafts: [Batch; 2],
     ground: landscape::Terrain,
     survey: PipelineId,
     props: Vec<[Batch; 2]>,
@@ -361,6 +363,8 @@ struct Ink {
     picture: crate::Picture,
     #[cfg(studio_preview)]
     winter: crate::studio::Winter,
+    #[cfg(studio_preview)]
+    placements: crate::studio::placements::Placements,
     camera: coop_camera::Camera,
     motion: cadence::Motion,
     arena: Option<crate::ArenaView>,
@@ -483,9 +487,11 @@ impl Producer for Ink {
             include_str!("crosswind.wgsl")
         );
         #[cfg(studio_preview)]
-        let winter_shader = [shader, include_str!("winter.wgsl")].concat();
-        #[cfg(studio_preview)]
-        let shader = winter_shader.as_str();
+        let harbor_shader = include_str!("winter.wgsl");
+        #[cfg(not(studio_preview))]
+        let harbor_shader = "fn quayPlace(t:Item,p:vec3f,paint:f32)->vec4f {
+            return vec4f(vec3f(rotate(p.xy,t.at.w),p.z)*t.size.x+t.at.xyz,paint);
+        }";
         #[cfg(feature = "handheld")]
         {
             r.texture(
@@ -493,12 +499,13 @@ impl Producer for Ink {
                 [1024, 352],
                 include_bytes!("../assets/handheld.rgba").to_vec(),
             );
-            r.shader([shader, include_str!("handheld.wgsl")].concat());
+            r.shader([shader, harbor_shader, include_str!("handheld.wgsl")].concat());
         }
         #[cfg(not(feature = "handheld"))]
         r.shader(
             [
                 shader,
+                harbor_shader,
                 "@fragment fn label(o:Overlay)->@location(0) vec4f{return printLabel(o);}",
             ]
             .concat(),
@@ -578,6 +585,8 @@ impl Producer for Ink {
         self.art = Some(Art {
             #[cfg(studio_preview)]
             winter: winter::register(r, screen, &harbor),
+            #[cfg(studio_preview)]
+            drafts: festival::drafts(r),
             harbor,
             sky: Batch::new(sky, screen).keys(0..1),
             ground: field,
@@ -623,6 +632,7 @@ impl Producer for Ink {
                 #[cfg(studio_preview)]
                 {
                     self.winter = scene.winter;
+                    self.placements.clone_from(&scene.placements);
                 }
                 let previous = self.arena.filter(|_| self.picture.smoothing != 0);
                 self.motion.sync(previous, scene.arena);

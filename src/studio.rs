@@ -1,6 +1,8 @@
 //! The VFX Studio worker advances the scenery clock and follows the editor's
 //! camera. It never starts a match, the network, or the runner simulation.
 use super::*;
+pub(crate) mod placements;
+use placements::Placements;
 
 /// The host-side preview entry point also compiles in the regular game tests.
 #[cfg(not(target_arch = "wasm32"))]
@@ -10,6 +12,7 @@ pub fn preview_schema() {
     exact_game_web::schema::Bridge::new(&[])
         .message_in(CAMERA)
         .message_in(WINTER)
+        .message_in(placements::INPUT)
         .print::<Preview>(SEED);
 }
 
@@ -64,7 +67,7 @@ pub(crate) struct Winter {
     pub rows: u32,
     pub glow: f32,
 }
-components! { resources: [Winter] }
+components! { resources: [Winter, Placements] }
 
 impl Winter {
     fn valid(self) -> bool {
@@ -102,6 +105,7 @@ impl Game for Preview {
         run.prefs.detail = 2;
         w.insert_resource(run);
         w.insert_resource(Winter::default());
+        w.insert_resource(Placements::default());
     }
 
     fn tick(w: &mut World, input: &Input, _: &Args) {
@@ -113,6 +117,17 @@ impl Game for Preview {
             .find_map(|m| m.value::<Winter>().ok().filter(|v| v.valid()))
         {
             *w.resource_mut::<Winter>() = value;
+        }
+        for message in input
+            .messages()
+            .iter()
+            .filter(|m| m.topic == placements::TOPIC)
+        {
+            if let Ok(mut value) = message.value::<Placements>() {
+                if value.resolve(&w.resource::<Placements>()) {
+                    *w.resource_mut::<Placements>() = value;
+                }
+            }
         }
         let mut run = w.resource_mut::<State>();
         run.time = run.time.wrapping_add(1);
@@ -145,6 +160,8 @@ impl Game for Preview {
             preview: true,
             #[cfg(studio_preview)]
             winter: *w.resource::<Winter>(),
+            #[cfg(studio_preview)]
+            placements: (*w.resource::<Placements>()).clone(),
             pixels,
             picture: Picture::default(),
         });
@@ -161,7 +178,7 @@ impl WebGame for Preview {
     }
     fn identity() -> Identity {
         Identity {
-            logic: 0x7374_7564_696f_0002,
+            logic: 0x7374_7564_696f_0003,
             ..IDENTITY
         }
     }

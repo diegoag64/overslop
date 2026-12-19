@@ -122,6 +122,8 @@ struct Scene {
     preview: bool,
     #[cfg(studio_preview)]
     winter: studio::Winter,
+    #[cfg(studio_preview)]
+    placements: studio::placements::Placements,
     pixels: [u32; 2],
     picture: Picture,
 }
@@ -236,6 +238,8 @@ impl Game for TheGame {
             preview: false,
             #[cfg(studio_preview)]
             winter: Default::default(),
+            #[cfg(studio_preview)]
+            placements: Default::default(),
             opening: arena.is_none() && w.before(Tick(1)),
             pixels,
             picture,
