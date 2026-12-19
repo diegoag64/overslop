@@ -215,12 +215,17 @@ impl Pause {
         self.sheet.waypoint
     }
 
-    // The left controller's local +X points out of the palm. Require a
+    // Local +X points out of the left palm and into the right. Require a
     // deliberate roll near the head and a neutral wrist before rearming.
-    pub fn wrist(&mut self, pair: &host::StereoFrame, available: bool) {
+    pub fn wrist(
+        &mut self,
+        pair: &host::StereoFrame,
+        comfort: crate::settings::Comfort,
+        available: bool,
+    ) {
         self.wrist_request = false;
         let input = &pair.input;
-        let [left, right] = input.hands;
+        let [left, right] = comfort.hands(input);
         if self.open
             || !available
             || !pair.focused
@@ -236,7 +241,7 @@ impl Pause {
             self.roll_start = None;
             self.wrist_arm = false;
         }
-        let roll = left.aim.right().y;
+        let roll = left.aim.right().y * if comfort.lefty() { -1. } else { 1. };
         if roll < 0.38 {
             self.wrist_arm = true;
         }
@@ -249,7 +254,7 @@ impl Pause {
             || delta.dot(input.head.right()).abs() > 0.5
             || left.down(Button::Trigger)
             || right.down(Button::Trigger)
-            || right.down(Button::Primary)
+            || input.hands[1].down(Button::Primary)
         {
             self.roll_start = None;
             return;

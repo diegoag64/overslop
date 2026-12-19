@@ -287,8 +287,9 @@ enum Pass {
     Ground,
     Cutouts,
     Quay,
+    MirroredGearInk,
 }
-const PASSES: [(Pass, &[u8; 4]); 8] = [
+const PASSES: [(Pass, &[u8; 4]); 9] = [
     (Pass::Gear, b"vsfs"),
     (Pass::GearInk, b"vsfs"),
     (Pass::Effects, b"evef"),
@@ -297,6 +298,7 @@ const PASSES: [(Pass, &[u8; 4]); 8] = [
     (Pass::Ground, b"svsg"),
     (Pass::Cutouts, b"svsc"),
     (Pass::Quay, b"qvqf"),
+    (Pass::MirroredGearInk, b"vsfs"),
 ];
 
 fn setup(
@@ -496,6 +498,8 @@ fn setup(
                     samples,
                     cull: if matches!(pass, Pass::GearInk | Pass::Ink) {
                         Cull::Front
+                    } else if pass == Pass::MirroredGearInk {
+                        Cull::Back
                     } else {
                         Cull::None
                     },
@@ -514,6 +518,7 @@ pub fn frame(
     combat: (&super::combat::Combat, &[u8]),
     menu: &super::settings::Menu,
     mut head: [[f32; 4]; 4],
+    vignette: f32,
     time: f32,
     first: bool,
     readback: bool,
@@ -632,12 +637,24 @@ pub fn frame(
     }
     let offset = bytes.len() as u32;
 
+    // Reflect the local X axis of the authored models only. The pointing
+    // rays, physical poses and the lettering on the wrist remain unchanged.
+    let mirror = menu.comfort.lefty();
+    let mut gun = view.gun;
+    let mut offhand = view.left.unwrap_or_default();
+    if mirror {
+        for axis in [&mut gun[0], &mut offhand[0]] {
+            for n in &mut axis[..3] {
+                *n = -*n;
+            }
+        }
+    }
     bytes.extend(
         camera
             .matrix()
             .iter()
             .chain(&view.origin)
-            .chain(view.gun.iter().flatten())
+            .chain(gun.iter().flatten())
             .flat_map(|n| n.to_le_bytes()),
     );
     bytes.extend_from_slice(combat.1);
@@ -654,7 +671,7 @@ pub fn frame(
             .chain(head.into_iter().flatten())
             .flat_map(f32::to_le_bytes),
     );
-    let mut offhand = view.left.unwrap_or_default();
+
     if let Some(hook) = &view.hook {
         offhand[0][3] = if hook.attached {
             2.
@@ -672,6 +689,7 @@ pub fn frame(
     if let Some(board) = view.board {
         offhand = board.axes;
     }
+    offhand[2][3] = vignette;
     bytes.extend(offhand.into_iter().flatten().flat_map(f32::to_le_bytes));
     let gun = &combat.0.arsenal;
     bytes.extend_from_slice(rogue_shooter_exact::vr::vr_grip(
@@ -822,7 +840,11 @@ pub fn frame(
                     }
                 }
             } else if mesh < weapons || held(mesh - weapons) {
-                commands.push(pipeline(Pass::GearInk));
+                commands.push(pipeline(if mirror && mesh >= weapons {
+                    Pass::MirroredGearInk
+                } else {
+                    Pass::GearInk
+                }));
                 let span = &scene.draws[mesh].1;
                 draw(&mut commands, mesh, 3, start, span.end - span.start);
             }

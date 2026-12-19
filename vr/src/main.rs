@@ -92,6 +92,7 @@ impl Basin {
         let old_levels = self.menu.levels;
         self.pause.wrist(
             pair,
+            self.menu.comfort,
             self.player.combat.practice.is_none()
                 && !self.player.combat.choosing
                 && self.player.body.tether.is_none()
@@ -133,6 +134,7 @@ impl Basin {
                 self.player.combat.start(&self.player.body);
             }
         }
+        self.player.comfort = self.menu.comfort;
         self.player.disable_melee = !self.menu.motion.melee;
         self.player
             .smoothing(self.menu.motion.smooth, pair.period.as_nanos());
@@ -236,6 +238,7 @@ impl Basin {
                 (&display, &combat.data),
                 &self.menu,
                 head,
+                self.player.vignette,
                 tm,
                 self.first,
                 readback,

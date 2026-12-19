@@ -81,7 +81,8 @@ struct Paint {
         let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
         if size.w == -4. {
             // A segmented health strip beside the grip, clear of both sights.
-            let pos=view.gun[3].xyz+axes*vec3f(point.x*14.-.098,point.y*.00013-.051,point.z*3.25);
+            let pos=view.gun[3].xyz+axes*vec3f(-.098,point.y*.00013-.051,point.z*3.25)
+                    +cross(axes[1],axes[2])*point.x*14.;
             let clip=view.clip*vec4f(pos,1.);
             return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(230.,view.combat.w),pos,point.xz*125.+.5,point);
         }
@@ -118,7 +119,16 @@ struct Paint {
 
 // A radial print on the outside of the view leaves the sights clear.
 // Use head angles instead of per-eye screen coordinates.
-fn damageInk(rgb:vec3f,ray:vec3f)->vec4f{
+fn damageInk(color:vec3f,ray:vec3f)->vec4f{
+    // Shade world motion only. Both eyes share the same head-forward cone,
+    // even with asymmetric frusta. Keep the sights and damage cues clear.
+    let mask=view.offhand[2].w;
+    var rgb=color;
+    if mask>0. {
+        let facing=dot(ray,toWorld(view.head[2].xyz));
+        let rim=1.-smoothstep(.53+.19*mask,.79+.14*mask,facing);
+        rgb=mix(color,vec3f(.002,.003,.008),rim*mask);
+    }
     // A brief wash at the outer angles replaces the desktop zoom. Damage
     // always takes priority, and the headset projection stays unchanged.
     let boost=max(view.drive.y,view.drive.w);

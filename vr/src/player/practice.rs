@@ -40,7 +40,7 @@ impl Player {
         anchor: [f32; 3],
         gain: f32,
     ) -> View {
-        let [left, right] = input.hands;
+        let [left, right] = self.comfort.hands(input);
         let gun = active && right.tracked && right.active;
         let hand = active && left.tracked && left.active;
         let mut session = self.combat.practice.take().unwrap();
@@ -49,7 +49,7 @@ impl Player {
         if self.tick == 0 && active {
             self.yaw = session.live.players[0].pawn.yaw - heading;
         }
-        let stick = left.stick;
+        let stick = input.hands[0].stick;
         let fire = gun && right.down(XrButton::Trigger);
         self.fire_ready = gun && (!fire || self.fire_ready);
         let pull = hand && left.down(XrButton::Trigger);
@@ -127,7 +127,8 @@ impl Player {
                     0.9,
                     1.,
                 );
-                self.feedback.pulse(1, 0.48, if me.alt { 62 } else { 30 });
+                self.feedback
+                    .equipment(1, 0.48, if me.alt { 62 } else { 30 });
                 if me.hit == 0 {
                     self.feedback.play(
                         if gun_kill { "break" } else { "hit" },
@@ -145,11 +146,11 @@ impl Player {
             }
             if me.pawn.hook.is_some() && before.pawn.hook.is_none() {
                 self.feedback.play("grapple", None, 0.75, 1.);
-                self.feedback.pulse(0, 0.64, 64);
+                self.feedback.equipment(0, 0.64, 64);
             }
             if me.alt != before.alt || (me.reload == 0) != (before.reload == 0) {
                 self.feedback.play("sleeve", None, 0.68, 1.);
-                self.feedback.pulse(1, 0.3, 24);
+                self.feedback.equipment(1, 0.3, 24);
             }
             if me.hurt == 0 {
                 self.feedback
@@ -239,6 +240,30 @@ mod tests {
         assert_eq!(s.live.players[0].pawn.hook, None);
     }
 
+    #[test]
+    fn comfort_crosswind_left_trigger_fires_and_right_stick_turns() {
+        let mut player = Player::practice(Mode::Teams, Difficulty::Veteran);
+        player.combat.practice.as_mut().unwrap().live.tick = COUNTDOWN;
+        player.comfort.change(5, 1);
+        player.comfort.change(0, 1);
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for hand in &mut input.hands {
+            hand.active = true;
+            hand.tracked = true;
+        }
+        player.update(&input, true, 1, 0);
+        player.update(&input, true, 1, 17_000_000);
+        let before = player.yaw;
+        input.hands[0].buttons = XrButton::Trigger.bit();
+        input.hands[1].stick.x = 1.;
+        player.update(&input, true, 1, 34_000_000);
+        assert!(((player.yaw - before).to_degrees() - 1.53).abs() < 0.001);
+        assert_eq!(player.combat.shots, 1);
+        assert!(player.feedback.pulses[0].is_some());
+    }
     #[test]
     fn crosswind_rearms_after_pauses_and_keeps_short_edges() {
         let mut player = Player::practice(Mode::Teams, Difficulty::Veteran);

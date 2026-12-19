@@ -1,4 +1,4 @@
-//! Detect a short left jab or right Fang sweep in tracking space before locomotion or turning.
+//! Detect an off-hand jab or weapon-hand Fang sweep in tracking space.
 //! Keep only the last tenth of a second in memory, never publish pose history.
 use super::*;
 use exact_game_core::math::Vec3;
@@ -40,12 +40,11 @@ impl Sweep {
     pub fn reset(&mut self) {
         self.recent.clear();
     }
-    pub fn sample(&mut self, input: &XrInput, now: i64, active: bool) -> bool {
+    pub fn sample(&mut self, input: &XrInput, hand: Vec3, now: i64, active: bool) -> bool {
         if !active || now < self.available {
             self.reset();
             return false;
         }
-        let hand = input.hands[1].grip.position;
         let relative = hand - input.head.position;
         record(&mut self.recent, hand, relative, now);
         let forward = input.head.forward();
@@ -176,13 +175,13 @@ mod tests {
 }
 impl Player {
     pub(super) fn sample_jab(&mut self, input: &XrInput, now: i64, anchor: [f32; 3], active: bool) {
-        let left = input.hands[0];
+        let left = self.comfort.hands(input)[0];
         if !active
             || self.disable_melee
             || !left.active
             || !left.tracked
             || left.down(XrButton::Trigger)
-            || left.down(XrButton::Secondary)
+            || input.hands[0].down(XrButton::Secondary)
             || self.body.tether.is_some()
             || self.pending_cast.is_some()
             || self.combat.pending_power

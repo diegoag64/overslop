@@ -1,4 +1,13 @@
 //! PCVR presentation preferences. Never enter the game's saved state.
+mod comfort;
+pub use comfort::Comfort;
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Settings,
+    Controls,
+    Comfort,
+}
+
 use super::controls::{Bindings, ACTIONS};
 use host::input::{XrButton as Button, XrInput};
 use std::path::PathBuf;
@@ -131,7 +140,9 @@ pub struct Menu {
     pub bindings: Bindings,
     saved_bindings: Bindings,
     row_bindings: Bindings,
-    controls: bool,
+    page: Page,
+    pub comfort: Comfort,
+    saved_comfort: Comfort,
     page_ready: bool,
     pub gloves: bool,
     saved_gloves: bool,
@@ -152,16 +163,18 @@ impl Menu {
             .then(|| std::env::var_os("LOCALAPPDATA"))
             .flatten()
             .map(|dir| PathBuf::from(dir).join("Overslop/pcvr-v1.bin"));
-        let ((stored, levels, gloves, bindings, spectator), motion) = file
+        let ((stored, levels, gloves, bindings, spectator), motion, comfort) = file
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|d| {
-                let (data, motion) = MotionOptions::unpack(&d)?;
-                Some((decode(data)?, motion))
+                let (data, comfort) = Comfort::unpack(&d)?;
+                let (data, motion) = MotionOptions::unpack(data)?;
+                Some((decode(data)?, motion, comfort))
             })
             .unwrap_or((
                 (PRESETS[2], DEFAULT_MIX, false, Bindings::default(), false),
                 MotionOptions::default(),
+                Comfort::default(),
             ));
         let quality = if let Some(name) = preset {
             PRESETS[NAMES
@@ -181,7 +194,9 @@ impl Menu {
             saved_bindings: bindings,
             row_bindings: bindings,
             frame: true,
-            controls: false,
+            page: Page::Settings,
+            comfort,
+            saved_comfort: comfort,
             page_ready: false,
             quality,
             saved: quality,
@@ -211,7 +226,8 @@ impl Menu {
     }
     pub fn begin(&mut self) {
         self.open = true;
-        self.controls = false;
+        self.page = Page::Settings;
+        self.saved_comfort = self.comfort;
         self.row = 0;
         self.saved_motion = self.motion;
         self.saved = self.quality;
@@ -242,6 +258,7 @@ impl Menu {
         self.held = toggle || save || undo;
         if press && self.open {
             if undo {
+                self.comfort = self.saved_comfort;
                 self.motion = self.saved_motion;
                 self.quality = self.saved;
                 self.levels = self.saved_levels;
@@ -258,6 +275,7 @@ impl Menu {
                             &[u8::from(self.gloves)],
                             self.bindings.bytes(),
                             &[u8::from(self.spectator), self.motion.bits()],
+                            self.comfort.bytes(),
                         ]
                         .concat(),
                     )
@@ -278,7 +296,12 @@ impl Menu {
             }
             if switch || (left && self.row == 0 && l.down(Button::DpadUp) && self.neutral) {
                 self.page_ready = false;
-                self.controls = !self.controls;
+                let backwards = switch && r.stick.x < 0.;
+                self.page = match (self.page, backwards) {
+                    (Page::Settings, false) | (Page::Comfort, true) => Page::Controls,
+                    (Page::Controls, false) | (Page::Settings, true) => Page::Comfort,
+                    _ => Page::Settings,
+                };
                 self.row_bindings = self.bindings;
                 self.row = 0;
                 self.dirty = true;
@@ -298,14 +321,16 @@ impl Menu {
                 self.dirty = true;
                 if y.abs() > x.abs() {
                     self.row_bindings = self.bindings;
-                    let rows = if self.controls {
-                        ACTIONS.len() + 3
-                    } else {
-                        MIX_START + MIX_LABELS.len()
+                    let rows = match self.page {
+                        Page::Settings => MIX_START + MIX_LABELS.len(),
+                        Page::Controls => ACTIONS.len() + 3,
+                        Page::Comfort => comfort::LABELS.len(),
                     };
                     self.row =
                         (self.row as i32 - y.signum() as i32).rem_euclid(rows as i32) as usize;
-                } else if self.controls {
+                } else if self.page == Page::Comfort {
+                    self.comfort.change(self.row, x.signum() as i32);
+                } else if self.page == Page::Controls {
                     if self.row == ACTIONS.len() + 2 {
                         self.motion.melee = !self.motion.melee;
                     } else if self.row == ACTIONS.len() + 1 {
@@ -337,15 +362,15 @@ impl Menu {
         let green = [94, 237, 210, 255];
         let white = [246, 244, 223, 255];
         canvas.rect(0, 0, 1024, 10, gold);
-        canvas.text(44, 15, "SETTINGS", if self.controls { white } else { gold });
+        for (x, label, page) in [
+            (40, "SETTINGS", Page::Settings),
+            (256, "CONTROLS", Page::Controls),
+            (495, "COMFORT", Page::Comfort),
+        ] {
+            canvas.text(x, 15, label, if self.page == page { gold } else { white });
+        }
         canvas.text(
-            320,
-            15,
-            "CONTROLS",
-            if self.controls { gold } else { white },
-        );
-        canvas.text(
-            674,
+            711,
             15,
             if self.frame && self.row == 0 {
                 "UP / R STICK"
@@ -354,7 +379,9 @@ impl Menu {
             },
             green,
         );
-        let rows: Vec<_> = if self.controls {
+        let rows: Vec<_> = if self.page == Page::Comfort {
+            comfort::LABELS.to_vec()
+        } else if self.page == Page::Controls {
             ACTIONS
                 .into_iter()
                 .chain(["Reset bindings", "Motion smoothing", "Physical melee"])
@@ -367,7 +394,7 @@ impl Menu {
                 .collect()
         };
         for (i, label) in rows.into_iter().enumerate() {
-            let y = if self.controls {
+            let y = if self.page == Page::Controls {
                 62 + i * 44
             } else {
                 66 + i * 50
@@ -378,11 +405,13 @@ impl Menu {
                 38,
                 y,
                 948,
-                if self.controls { 42 } else { 48 },
+                if self.page == Page::Controls { 42 } else { 48 },
                 if selected { gold } else { [35, 47, 76, 255] },
             );
             canvas.text(64, y, label, if selected { ink } else { white });
-            let value = if self.controls {
+            let value = if self.page == Page::Comfort {
+                self.comfort.value(i)
+            } else if self.page == Page::Controls {
                 if i > ACTIONS.len() {
                     if [self.motion.smooth, self.motion.melee][i - ACTIONS.len() - 1] {
                         "On"
@@ -420,7 +449,31 @@ impl Menu {
                 if selected { ink } else { green },
             );
         }
-        if self.controls {
+        if self.page == Page::Comfort {
+            canvas.rect(38, 397, 948, 3, [60, 80, 107, 255]);
+            canvas.text(64, 422, comfort::HINTS[self.row], green);
+            canvas.text(
+                64,
+                505,
+                if self.comfort.lefty() {
+                    "LEFT TRIGGER   FIRE"
+                } else {
+                    "RIGHT TRIGGER   FIRE"
+                },
+                white,
+            );
+            canvas.text(
+                64,
+                553,
+                if self.comfort.lefty() {
+                    "RIGHT TRIGGER   GRAPPLE"
+                } else {
+                    "LEFT TRIGGER   GRAPPLE"
+                },
+                white,
+            );
+            canvas.text(64, 601, "RIGHT TRIGGER   MENU POINTER", white);
+        } else if self.page == Page::Controls {
             canvas.text(
                 55,
                 510,
@@ -569,6 +622,45 @@ mod tests {
         assert!(!menu.open && !menu.gloves);
     }
     #[test]
+    fn comfort_page_turns_only_after_save() {
+        let mut menu = Menu::load(false, None).unwrap();
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for h in &mut input.hands {
+            h.active = true;
+            h.tracked = true;
+        }
+        for save in [false, true] {
+            menu.begin();
+            input.hands[1].buttons = 0;
+            for _ in 0..2 {
+                menu.update(&input, true);
+                input.hands[0].buttons = Button::DpadUp.bit();
+                menu.update(&input, true);
+                input.hands[0].buttons = 0;
+            }
+            menu.update(&input, true);
+            input.hands[0].stick.x = 1.;
+            menu.update(&input, true);
+            input.hands[0].stick.x = 0.;
+            assert_eq!(
+                menu.quality, PRESETS[2],
+                "Comfort must not change the graphics preset"
+            );
+            input.hands[1].buttons = if save {
+                Button::Primary
+            } else {
+                Button::Secondary
+            }
+            .bit();
+            menu.update(&input, true);
+            assert!(!menu.open);
+            assert_eq!(menu.comfort.smooth(), save);
+        }
+    }
+    #[test]
     fn controls_page_saves_or_cancels_motion_options_together() {
         let mut menu = Menu::load(false, None).unwrap();
         let mut input = XrInput {
@@ -586,7 +678,7 @@ mod tests {
             input.hands[0].buttons = Button::DpadUp.bit();
             menu.update(&input, true);
             input.hands[0].buttons = 0;
-            assert!(menu.controls);
+            assert!(menu.page == Page::Controls);
             for _ in 0..2 {
                 menu.update(&input, true);
                 input.hands[0].stick.y = 1.;
@@ -790,7 +882,7 @@ mod tests {
         input.hands[1].stick.x = 1.;
         menu.update(&input, true);
         input.hands[1].stick.x = 0.;
-        assert!(menu.controls && menu.open);
+        assert!(menu.page == Page::Controls && menu.open);
         for _ in 0..2 {
             input.hands[0].stick.x = 0.;
             menu.update(&input, true);

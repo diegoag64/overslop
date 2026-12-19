@@ -37,6 +37,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "graphics-lean",
         "preview",
         "controls",
+        "comfort",
         "cancel",
         "resume",
         "animated",
@@ -111,6 +112,9 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "defense-recovery",
         "defense-tactical",
         "defense-guard",
+        "comfort-clear",
+        "comfort-motion",
+        "comfort-left",
     ]
     .into_iter()
     .enumerate()
@@ -228,7 +232,13 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label.starts_with("pause")
             || matches!(
                 label,
-                "graphics" | "graphics-lean" | "preview" | "controls" | "cancel" | "resume"
+                "graphics"
+                    | "graphics-lean"
+                    | "preview"
+                    | "controls"
+                    | "comfort"
+                    | "cancel"
+                    | "resume"
             )
         {
             use host::input::XrButton as Button;
@@ -289,6 +299,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
             if label == "controls" {
+                pair.input.hands[1].stick.x = 1.;
+            }
+            if label == "comfort" {
+                edge(&mut pair.input, 0);
                 pair.input.hands[1].stick.x = 1.;
             }
             if label == "cancel" {
@@ -602,6 +616,33 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         if label.starts_with("defense-") {
             defense_pose(basin, &mut pair, label)?;
         }
+        if label.starts_with("comfort-") {
+            let submissions = pair.submissions;
+            pair = synthetic();
+            pair.submissions = submissions;
+            for h in &mut pair.input.hands {
+                h.active = true;
+                h.tracked = true;
+            }
+            use exact_game_core::math::Vec3;
+            pair.input.hands[0].grip.position = Vec3::new(-0.23, -0.27, -0.49);
+            pair.input.hands[1].grip.position = Vec3::new(0.23, -0.27, -0.49);
+            basin.player = Default::default();
+            basin.menu.comfort = Default::default();
+            if label == "comfort-motion" {
+                basin.menu.comfort.change(4, -1);
+            }
+            if label == "comfort-left" {
+                basin.menu.comfort.change(5, 1);
+            }
+            for i in 0..=22 {
+                pair.time = xr::Time::from_nanos(basin.previous.unwrap_or_default() + 11_111_111);
+                pair.input.hands[0].stick.y = f32::from(i > 0);
+                if i < 22 {
+                    basin.frames(&pair, true)?;
+                }
+            }
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
         if label.starts_with("defense-") {
@@ -677,6 +718,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 | "crosswind-duel"
                 | "punch-impact"
                 | "defense-tactical"
+                | "comfort-motion"
         ) {
             let shot = spectator::Snapshot::capture(basin, &pair);
             let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
@@ -763,10 +805,10 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         }
         if matches!(
             label,
-            "graphics" | "graphics-lean" | "preview" | "controls" | "cancel"
+            "graphics" | "graphics-lean" | "preview" | "controls" | "comfort" | "cancel"
         ) {
             let changed = basin.menu.quality != original;
-            if changed != matches!(label, "preview" | "controls")
+            if changed != matches!(label, "preview" | "controls" | "comfort")
                 || basin.menu.open != (label != "cancel")
                 || basin.player.combat.paint() != paused
             {
@@ -899,6 +941,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             && !label.starts_with("crosswind-")
             && !label.starts_with("punch-")
             && label != "melee-fang"
+            && !label.starts_with("comfort")
             && !label.starts_with("defense-")
             && !label.starts_with("combo-")
             && !label.starts_with("map-")
@@ -940,7 +983,27 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         }
         if let Some(last) = previous.take() {
             for (a, b) in last.iter().zip(&images) {
-                if label == "graphics-lean" {
+                if label == "comfort-motion" {
+                    let mut darker = 0;
+                    for (idx, (old, new)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+                        let dx = (idx % 960).abs_diff(480);
+                        let dy = (idx / 960).abs_diff(480);
+                        if dx.max(dy) < 100 && old != new {
+                            return Err(
+                                "vignette covers sights. fix: keep central rays clear".into()
+                            );
+                        }
+                        if dx.max(dy) > 410 && old[1].saturating_sub(new[1]) > 30 {
+                            darker += 1;
+                        }
+                    }
+                    println!("comfort-motion: {darker} changed pixels at periphery");
+                    if darker < 75000 {
+                        return Err(
+                            "motion mask missing. fix: shade peripheral rays in both eyes".into(),
+                        );
+                    }
+                } else if label == "graphics-lean" {
                     // At 1.45 m the 18 cm sidestep projects 64 px left in
                     // each eye. Compare rows inside the opaque settings panel.
                     let error = |shift: usize| {
@@ -1749,6 +1812,9 @@ fn frame_dpad_navigates_without_leaking_into_play() {
     tap(&mut basin, DpadRight.bit(), 0);
     assert_ne!(bindings, basin.menu.bindings);
     tap(&mut basin, DpadUp.bit(), 0);
+    tap(&mut basin, DpadRight.bit(), 0);
+    assert!(basin.menu.comfort.smooth());
+    tap(&mut basin, DpadUp.bit(), 0);
     let original = basin.menu.quality;
     tap(&mut basin, DpadDown.bit(), 0);
     tap(&mut basin, DpadLeft.bit(), 0);
@@ -1756,6 +1822,7 @@ fn frame_dpad_navigates_without_leaking_into_play() {
     tap(&mut basin, 0, back);
     assert_eq!(basin.menu.quality, original);
     assert_eq!(basin.menu.bindings, bindings);
+    assert!(!basin.menu.comfort.smooth());
     tap(&mut basin, DpadUp.bit(), 0);
     tap(&mut basin, DpadLeft.bit(), 0);
     assert_eq!(row(&basin), 0);
@@ -2053,6 +2120,26 @@ fn wrist_pose(pair: &mut StereoFrame, flipped: bool) {
     );
     pair.input.hands[1].active = true;
     pair.input.hands[1].tracked = true;
+}
+
+#[test]
+fn comfort_map_follows_right_launcher_and_mirrors_roll() {
+    use exact_game_core::math::{Quat, Vec3};
+    let mut b = Basin::free_roam().unwrap();
+    b.menu.comfort.change(5, 1);
+    let mut pair = synthetic();
+    wrist_pose(&mut pair, true);
+    let mut pos = pair.input.hands[0].grip.position;
+    pos.x = -pos.x;
+    pair.input.hands[1].grip.position = pos;
+    for i in 0..20 {
+        pair.time = xr::Time::from_nanos(i * 50_000_000);
+        if i == 10 {
+            pair.input.hands[1].aim.rotation = Quat::from_axis_angle(Vec3::Z, -1.45);
+        }
+        b.frames(&pair, false).unwrap();
+        assert_eq!(b.pause.open, i >= 17);
+    }
 }
 
 #[test]

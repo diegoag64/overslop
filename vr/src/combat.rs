@@ -151,7 +151,7 @@ impl Combat {
             }
             if self.events & (1 << 19) != 0 {
                 feedback.play("cast", Some(launch.0), 0.85, 1.);
-                feedback.pulse(0, 0.6, 74);
+                feedback.equipment(0, 0.6, 74);
             }
             let c = self.cast;
             if c.impact == 1 || self.events & (1 << 20) != 0 {
@@ -162,7 +162,7 @@ impl Combat {
                     _ => "thunder",
                 };
                 feedback.play(cue, Some([c.center.x, c.center.y, c.center.z]), 0.8, 1.);
-                feedback.pulse(0, 0.45, 45);
+                feedback.equipment(0, 0.45, 45);
             }
             if self.wave != wave {
                 before = self.horde;
@@ -186,7 +186,7 @@ impl Combat {
         {
             if old < mark && new >= mark {
                 feedback.play(cue, None, 0.78, 1.);
-                feedback.pulse(1, if mark == 49 { 0.37 } else { 0.21 }, 25);
+                feedback.equipment(1, if mark == 49 { 0.37 } else { 0.21 }, 25);
             }
         }
         if let Some(shot) = shot.filter(|_| fired) {
@@ -201,7 +201,7 @@ impl Combat {
                 ("breacher", 0.95, 93),
             ][id];
             feedback.play(cue, Some(shot.muzzle), 0.92, 1.);
-            feedback.pulse(1, strength, ms);
+            feedback.equipment(1, strength, ms);
             if world::clear(eye, shot.grip) && world::clear(shot.grip, shot.muzzle) {
                 let before = self.horde.bots;
                 let trace = self.arsenal.shoot(*body, shot.muzzle, shot.dir);
@@ -219,9 +219,9 @@ impl Combat {
                     feedback.play("hit", Some(pos), 0.78, 1.);
                     if after.hp == 0 || damaged.any(|(_, b)| b.hp == 0) {
                         feedback.play("break", Some(pos), 0.72, 1.);
-                        feedback.pulse(0, 0.39, 46);
+                        feedback.equipment(0, 0.39, 46);
                     } else {
-                        feedback.pulse(0, 0.17, 18);
+                        feedback.equipment(0, 0.17, 18);
                     }
                 }
                 if let Some(pos) = self.effects.shot(
@@ -261,11 +261,11 @@ impl Combat {
             {
                 feedback.play("deploy", Some(ring.pos), 0.85, 1.);
             }
-            feedback.pulse(0, 0.64, 82);
+            feedback.equipment(0, 0.64, 82);
         }
         if cleared {
             feedback.play("win", None, 0.78, 1.);
-            feedback.pulse(0, 0.58, 120);
+            feedback.equipment(0, 0.58, 120);
             return;
         }
         if let Some(bot) = self
@@ -309,7 +309,7 @@ impl Combat {
             if hit.ko {
                 feedback.play("break", Some(hit.pos), 0.74, 1.);
             }
-            feedback.pulse(
+            feedback.equipment(
                 0,
                 if hit.ko { 0.9 } else { 0.72 },
                 if hit.ko { 76 } else { 54 },

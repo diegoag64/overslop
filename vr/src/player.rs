@@ -10,6 +10,8 @@ pub struct Player {
     history: smoothing::History,
     jab: melee::Jab,
     sweep: melee::Sweep,
+    pub comfort: super::settings::Comfort,
+    pub vignette: f32,
     pub disable_melee: bool,
     pub feedback: super::feedback::Feedback,
     pub combat: super::combat::Combat,
@@ -87,7 +89,7 @@ impl Player {
             Pace::Sprint(_) => 0.65,
             Pace::Tactical => 1.,
         };
-        (length.min(1.) - 0.18) / 0.82 * scale / length
+        (length.min(1.) - 0.18) / 0.82 * scale / length * self.comfort.speed()
     }
 }
 #[derive(Clone, Copy)]
@@ -182,6 +184,7 @@ impl Player {
     // Pausing is different from losing tracking. Freeze the simulation in
     // place, including momentum and tether, and consume menu button edges.
     pub fn paused(&mut self, input: &XrInput, epoch: u64, now: i64) -> View {
+        self.vignette = 0.;
         self.history.reset();
         self.jab.reset();
         self.sweep.reset();
@@ -214,7 +217,7 @@ impl Player {
         }
         let active = focused && input.head_tracked;
         let last = self.last.replace((epoch, now));
-        let [left, right] = input.hands;
+        let right = input.hands[1];
         let tracked = active && right.active && right.tracked;
         let start = right.down(XrButton::Primary);
         let toggle = tracked
@@ -241,6 +244,7 @@ impl Player {
             self.pace = Pace::Blocked;
             self.controls.reset();
             self.combat.disarm();
+            self.vignette = 0.;
             self.board
                 .update(input, tracked, toggle, &mut self.combat, &mut self.feedback);
             let mut view = self.view(self.anchor.map_or([0.; 3], |a| a.1), right, false);
@@ -258,24 +262,42 @@ impl Player {
                 0
             }
         };
-        let actions = self.controls.sample(input, active);
-        let mut shoot = false;
-        let mut anchor = self.anchor.map_or([0.; 3], |a| a.1);
-        if tracked {
-            if actions.turn != 0. {
-                let angle = actions.turn * std::f32::consts::FRAC_PI_6;
-                // Counter-rotate the tracking origin around the current head,
-                // so a snap turn does not orbit a player who is leaning.
-                let (s, c) = angle.sin_cos();
-                let dx = p.x - anchor[0];
-                let dy = -p.z - anchor[1];
-                anchor[0] = p.x - (c * dx - s * dy);
-                anchor[1] = -p.z - (s * dx + c * dy);
-                self.anchor = Some((input.recenters, anchor));
-                self.yaw = (self.yaw + angle) % std::f32::consts::TAU;
+        self.feedback.left_handed = self.comfort.lefty();
+        let smooth = self.comfort.smooth();
+        let actions = self.controls.sample(input, active, smooth);
+        let seconds = elapsed as f32 * 1e-9;
+        let angle = self.comfort.angle(actions.turn, seconds);
+        // Rise quickly during artificial motion, release more gently. The
+        // tracked head never contributes and discontinuities clear the mask.
+        let shade = self.comfort.vignette();
+        if !active || elapsed == 0 || shade == 0. || self.combat.started && self.combat.health == 0
+        {
+            self.vignette = 0.;
+        } else {
+            let travel = self.body.speed().hypot(self.body.vz.abs()) / 3.;
+            let spin = if smooth { actions.turn.abs() * 1.6 } else { 0. };
+            let target = shade * travel.max(spin).clamp(0., 1.);
+            let rate = if target > self.vignette { 18. } else { 9. };
+            self.vignette += (target - self.vignette) * (1. - (-seconds * rate).exp());
+            if self.vignette < 0.001 {
+                self.vignette = 0.;
             }
         }
-        self.sample_jab(input, now, anchor, active && actions.turn == 0.);
+        let mut shoot = false;
+        let mut anchor = self.anchor.map_or([0.; 3], |a| a.1);
+        if angle != 0. {
+            // Counter-rotate the tracking origin around the current head,
+            // so a turn does not orbit a player who is leaning.
+            let (s, c) = angle.sin_cos();
+            let dx = p.x - anchor[0];
+            let dy = -p.z - anchor[1];
+            anchor[0] = p.x - (c * dx - s * dy);
+            anchor[1] = -p.z - (s * dx + c * dy);
+            self.anchor = Some((input.recenters, anchor));
+            self.yaw = (self.yaw + angle) % std::f32::consts::TAU;
+        }
+        let gestures = active && (smooth || angle == 0.);
+        self.sample_jab(input, now, anchor, gestures);
         let gain = self.movement_gain(input, active, actions.pressed[SPRINT]);
         if self.combat.practice.is_some() {
             return self.update_practice(input, active, elapsed, actions, anchor, gain);
@@ -291,6 +313,12 @@ impl Player {
                 self.feedback.pulse(1, 0.34, 55);
             }
             self.start_ready = !start;
+        } else {
+            self.start_ready = false;
+        }
+        let [left, right] = self.comfort.hands(input);
+        let tracked = active && right.active && right.tracked;
+        if tracked {
             let fire = right.down(XrButton::Trigger);
             let next = actions.pressed[NEXT];
             let prev = actions.pressed[PREV];
@@ -304,7 +332,7 @@ impl Player {
                         .copied()
                         .unwrap_or("sleeve");
                     self.feedback.play(cue, None, 0.68, 1.);
-                    self.feedback.pulse(1, 0.30, 24);
+                    self.feedback.equipment(1, 0.30, 24);
                 }
             }
             if actions.pressed[RELOAD] {
@@ -317,14 +345,14 @@ impl Player {
             let cast = self.combat.pending_power;
             self.combat.cancel();
             self.combat.pending_power = cast;
-            self.start_ready = false;
             self.fire_ready = false;
         }
         shoot |= self.sweep.sample(
             input,
+            right.grip.position,
             now,
             tracked
-                && actions.turn == 0.
+                && gestures
                 && !self.disable_melee
                 && self.combat.arsenal.id() == rogue_shooter_exact::arsenal::FANG
                 && (!self.combat.started || self.combat.health > 0)
@@ -335,16 +363,19 @@ impl Player {
             self.combat.aim(&view);
         }
         if active {
-            let stick = left.stick;
-            let walking = left.active && left.tracked;
-            let held = walking && left.down(XrButton::Trigger);
-            let power = left.down(XrButton::Secondary);
-            self.combat.launcher = walking.then(|| launcher(view.origin, left));
-            self.combat.pending_power = walking
+            let feet = input.hands[0];
+            let stick = feet.stick;
+            let walking = feet.active && feet.tracked;
+            let launcher_tracked = left.active && left.tracked;
+            let held = launcher_tracked && left.down(XrButton::Trigger);
+            let power = feet.down(XrButton::Secondary);
+            self.combat.launcher = launcher_tracked.then(|| launcher(view.origin, left));
+            self.combat.pending_power = launcher_tracked
+                && walking
                 && self.combat.running()
                 && (self.combat.pending_power || (self.power_ready && power));
-            self.power_ready = walking && !power;
-            if !walking || (self.combat.started && self.combat.health == 0) {
+            self.power_ready = launcher_tracked && walking && !power;
+            if !launcher_tracked || (self.combat.started && self.combat.health == 0) {
                 self.cancel_hook();
             } else {
                 if held && self.hook_ready {
@@ -453,12 +484,12 @@ impl Player {
                     let (start, _) = launcher(view.origin, left);
                     self.feedback.play("grapple", Some(start), 0.8, 1.);
                     if self.body.tether.is_some() {
-                        self.feedback.pulse(0, 0.64, 64);
+                        self.feedback.equipment(0, 0.64, 64);
                     } else {
-                        self.feedback.pulse(0, 0.18, 19);
+                        self.feedback.equipment(0, 0.18, 19);
                     }
                 } else if before.tether.is_some() && self.body.tether.is_none() {
-                    self.feedback.pulse(0, 0.24, 25);
+                    self.feedback.equipment(0, 0.24, 25);
                 }
                 self.feedback
                     .movement(before, self.body, &mut self.stride, self.tick);
@@ -1220,6 +1251,90 @@ mod tests {
         assert!(body.hand_cast(from, [1., 0., 0.], 1).point().is_none());
     }
 
+    #[test]
+    fn comfort_turns_around_the_head_at_both_rates() {
+        for hz in [90, 120] {
+            let mut player = Player::default();
+            let mut input = hands();
+            player.comfort.change(0, 1);
+            player.comfort.change(4, -1);
+            player.update(&input, true, 1, 0);
+            input.head.position.x = 0.3;
+            input.hands[1].stick.x = 1.;
+            for i in 1..=hz {
+                let [x, y, _, yaw] = player
+                    .update(&input, true, 1, i * 1_000_000_000 / hz)
+                    .origin;
+                assert!(
+                    (x + 0.3 * yaw.cos() - 0.3).abs() < 0.0001
+                        && (y - 0.3 * yaw.sin()).abs() < 0.0001
+                );
+            }
+            assert!((player.yaw.to_degrees() - 90.).abs() < 0.001);
+            assert!(player.vignette > 0.95);
+            let before = player.yaw;
+            player.update(&input, false, 2, 1_010_000_000);
+            player.update(&input, true, 2, 1_020_000_000);
+            assert_eq!(player.yaw, before);
+            assert_eq!(player.vignette, 0.);
+        }
+    }
+
+    #[test]
+    fn comfort_hands_and_speed_leave_physical_bindings_in_place() {
+        let mut player = Player::default();
+        let mut input = hands();
+        player.comfort.change(5, 1);
+        player.comfort.change(3, 1);
+        player.comfort.change(1, 1);
+        input.hands[0].grip.position.x = -0.2;
+        input.hands[1].grip.position.x = 0.25;
+        player.update(&input, true, 1, 0);
+        input.hands[0].stick.y = 1.;
+        assert!((player.movement_gain(&input, true, false) - 0.225).abs() < 0.001);
+        input.hands[0].buttons = XrButton::Trigger.bit();
+        input.hands[1].stick.x = -1.;
+        let v = player.update(&input, true, 1, 17_000_000);
+        assert_eq!(v.gun[3][0], -0.2);
+        assert_eq!(v.left.unwrap()[3][0], 0.25);
+        assert!((v.origin[3].to_degrees() + 45.).abs() < 0.001);
+        assert!(player.feedback.pulses[0].is_some() && player.feedback.pulses[1].is_none());
+        assert!(player.body.tether.is_none());
+    }
+    #[test]
+    fn comfort_turn_lock_and_room_motion_do_not_trigger_other_actions() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.comfort.change(0, 1);
+        p.comfort.change(4, -1);
+        p.update(&input, true, 1, 0);
+        input.head.position.x = 0.25;
+        p.update(&input, true, 1, 10_000_000);
+        assert_eq!(p.vignette, 0.);
+        let id = p.combat.arsenal.id();
+        input.hands[1].stick.x = 0.675;
+        p.update(&input, true, 1, 20_000_000);
+        assert!((p.yaw.to_degrees() - 0.45).abs() < 0.001);
+        input.hands[1].stick.x = 0.;
+        input.hands[1].stick.y = 1.;
+        p.update(&input, true, 1, 30_000_000);
+        assert_eq!(id, p.combat.arsenal.id());
+        input.hands[1].stick.y = 0.;
+        p.update(&input, true, 1, 40_000_000);
+        input.hands[1].stick.y = 1.;
+        p.update(&input, true, 1, 50_000_000);
+        assert_ne!(id, p.combat.arsenal.id());
+        input.hands[1].stick.y = 0.;
+        p.update(&input, true, 1, 60_000_000);
+        p.comfort.change(0, 1);
+        input.hands[1].stick.x = -1.;
+        let before = p.yaw;
+        for i in 7..100 {
+            p.update(&input, true, 1, i * 10_000_000);
+        }
+        assert_eq!(p.yaw, before);
+        assert_eq!(p.vignette, 0.);
+    }
     #[test]
     fn snap_once_around_leaning_head() {
         let mut player = Player::default();

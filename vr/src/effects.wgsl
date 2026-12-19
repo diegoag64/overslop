@@ -141,8 +141,10 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
             let cell=vec2f(size.x%16.,floor(size.x/16.));
             uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
         }
-        let axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
-        let panel=view.gun[3].xyz+axes*vec3f(offset.x-.098,-.051,offset.y+.044);
+        // The housing changes sides in left-handed mode. Keep glyphs readable.
+        let textRight=cross(view.gun[1].xyz,view.gun[2].xyz);
+        let panel=view.gun[3].xyz-.098*view.gun[0].xyz+offset.x*textRight
+            -.051*view.gun[1].xyz+(offset.y+.044)*view.gun[2].xyz;
         return Paint(view.clip*vec4f(panel,1.),attr,panel,vec2f(kind,at.w),data,uv,at.xyz);
     }else if kind>=323. && kind<=325. {
         // Billboard in the same world position for both eyes. The distance

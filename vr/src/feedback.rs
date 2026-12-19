@@ -1,6 +1,7 @@
 //! One set of cues per stereo frame, even when several simulation ticks run.
 #[derive(Default)]
 pub struct Feedback {
+    pub left_handed: bool,
     pub sounds: Vec<Sound>,
     pub pulses: [Option<Pulse>; 2],
 }
@@ -33,6 +34,10 @@ impl Feedback {
                 pitch,
             });
         }
+    }
+    // Route combat cues to the held device. Button and menu cues stay physical.
+    pub fn equipment(&mut self, role: usize, strength: f32, ms: u32) {
+        self.pulse(role ^ usize::from(self.left_handed), strength, ms);
     }
     pub fn pulse(&mut self, hand: usize, strength: f32, ms: u32) {
         // OpenXR replaces a running pulse. Preserve the stronger event when

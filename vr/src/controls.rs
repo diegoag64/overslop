@@ -149,6 +149,7 @@ pub struct Controls {
     armed: [bool; ACTIONS.len()],
     held: [bool; ACTIONS.len()],
     stick_ready: bool,
+    horizontal: bool,
     vertical: i8,
 }
 pub struct Actions {
@@ -164,7 +165,7 @@ impl Controls {
             ..Default::default()
         };
     }
-    pub fn sample(&mut self, input: &XrInput, active: bool) -> Actions {
+    pub fn sample(&mut self, input: &XrInput, active: bool, smooth: bool) -> Actions {
         let [left, right] = input.hands;
         let tracked = [left, right].map(|h| active && h.active && h.tracked);
         let (x, y) = (right.stick.x, right.stick.y);
@@ -172,16 +173,21 @@ impl Controls {
         // Lock one direction until both axes return to centre. A diagonal
         // gesture cannot turn the player and change weapons together.
         if !tracked[1] || x.abs().max(y.abs()) < 0.35 {
+            self.horizontal = false;
             self.vertical = 0;
             self.stick_ready = tracked[1];
-        } else if self.stick_ready && x.abs().max(y.abs()) > 0.75 {
-            if x.abs() > y.abs() * 1.2 {
-                turn = x.signum();
+        } else if self.stick_ready {
+            if x.abs() > y.abs() * 1.2 && (smooth || x.abs() > 0.75) {
+                self.horizontal = true;
                 self.stick_ready = false;
-            } else if y.abs() > x.abs() * 1.2 {
+                turn = x.signum();
+            } else if y.abs() > 0.75 && y.abs() > x.abs() * 1.2 {
                 self.vertical = y.signum() as i8;
                 self.stick_ready = false;
             }
+        }
+        if smooth && self.horizontal {
+            turn = x.signum() * ((x.abs() - 0.35) / 0.65).clamp(0., 1.);
         }
         let mut pressed = [false; ACTIONS.len()];
         for (action, event) in pressed.iter_mut().enumerate() {

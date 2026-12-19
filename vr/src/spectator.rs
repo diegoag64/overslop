@@ -163,6 +163,7 @@ impl Renderer {
             (&shot.combat, &combat.data),
             &shot.menu,
             head,
+            0., // The movement vignette is only for the headset.
             shot.time,
             first,
             false,

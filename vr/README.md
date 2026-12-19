@@ -39,6 +39,9 @@ locally without a lobby or server.
 
 ## Controls
 
+These are the defaults. **Options → Comfort** changes turning, move speed,
+the motion vignette and the weapon hand. **Options → Controls** changes bindings.
+
 | Input | Action |
 | --- | --- |
 | Left stick | Walk relative to head direction, up to 2.52 m/s on level ground |
@@ -183,16 +186,49 @@ pause panel, X or the pause button resumes play.
 Restarting or ending an existing run requires a second selection. Choose
 **Cancel** to keep the run. Both actions keep your PCVR settings.
 
+### Comfort
+
+Open **Options** from the main menu or pause menu. Flick the right stick
+left once from **Settings** to reach **Comfort**, or press D-pad Up twice
+on the top row. Use the left stick or D-pad to choose and edit a row.
+Press **A** to save all pages or **X** to cancel. Existing installs keep
+their settings and start with the defaults below.
+
+| Setting | Default | Choices |
+| --- | --- | --- |
+| Turning | Snap | Snap, Smooth or Off for physical turning only |
+| Snap angle | 30° | 15°, 30°, 45° or 60° per flick |
+| Turn speed | 90°/s | 45, 60, 90, 120 or 180°/s at full stick in Smooth |
+| Move speed | 100% | 50, 65, 80, 90 or 100% of stick movement |
+| Vignette | Off | Off, Light, Medium or Strong |
+| Weapon hand | Right | Right or Left |
+
+Smooth turning uses the horizontal stick deflection after a dead zone.
+Both turn modes pivot around your current head position. Center the stick
+before switching between turning and the vertical actions. Move speed
+scales walking and both sprints in the Basin and Crosswind Practice.
+Lower speeds can make speed-dependent moves and bonuses harder to trigger.
+Room-scale movement, grappling impulses and jumps retain their usual scale.
+
+The vignette darkens the edges of the world during artificial movement
+and smooth turns. It fades out at rest and stays off in menus and in the
+spectator camera. Moving your head alone leaves the image clear.
+
+With **Left** selected, fire and sweep Fang with the left controller.
+The right controller now carries the grapple, power aim, jab, wrist HUD
+and palm-up map gesture. Haptics follow the equipment. Sticks, button
+bindings, the D-pad and the right-hand menu pointer stay in place.
+
 ### Change bindings
 
-Pause and choose **Options**, then flick the right stick sideways to switch between
-**Settings** and **Controls**. Move the left stick up or down to choose an
+Pause and choose **Options**, then flick the right stick right once from
+**Settings** to **Controls**. Move the left stick up or down to choose an
 action and left or right to change its binding. Center the stick between moves.
 The D-pad works the same way. Press **Up** on the first row to switch pages.
 Jump, sprint, next weapon, previous weapon, reload, slide and dodge can use X, either
 stick click, either grip, or right stick up or down. Choosing an occupied
 input swaps the two actions. Move sideways on **Reset bindings** to restore
-the defaults. Press A to save or X to cancel edits on both pages.
+the defaults. Press A to save or X to cancel edits on all pages.
 
 Two switches below **Reset bindings** default to **On**. You can change
 either one without changing your bindings or graphics preset.
@@ -402,7 +438,11 @@ Arc Comet purchase, a simulated defeat and a retry at a different crossroad.
 The menu uses the SVG from web/index.html. If that wordmark changes, run
 `bun --install=force vr/wordmark.mjs` to rebuild the bundled texture.
 The verification also checks fixed-world materials, a 1 mm motion over the
-pool, animated falls and both settings pages during a paused edit.
+pool, animated falls and all three options pages during a paused edit.
+Compare `comfort-clear` with `comfort-motion` for identical movement with and
+without the vignette. Both eyes must retain the same central pixels.
+`comfort-left` shows the mirrored equipment. The spectator capture of
+`comfort-motion` keeps the full scene visible.
 Controller tests cover a jump tap between ticks, sprinting at 90 and
 120 Hz, cycling in both directions, remapping and tracking recovery.
 Use `bun vr/run.mjs inspect ultra` to check a particular preset.
@@ -433,7 +473,7 @@ and transfer, but excludes SteamVR, OBS and streaming.
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
-The spectator gallery shows eleven 16:9 captures from the desktop camera.
+The spectator gallery shows twelve 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the
