@@ -16,7 +16,8 @@ struct QuayOut {
 fn qShort(value:u32)->f32 {
     return f32(i32(value<<16u)>>16u)/128.;
 }
-@vertex fn festival(v:QuayIn)->QuayOut {
+@vertex fn festival(v:QuayIn)->QuayOut { return quayVertex(v); }
+fn quayVertex(v:QuayIn)->QuayOut {
     let t=atlas[exact_record(v.instance).word0];
     let k=(v.zf>>16u)&255u;
     let time=game.clock.x;

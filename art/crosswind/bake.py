@@ -45,11 +45,19 @@ def build():
     return meshes
 
 
+def save_names():
+    # XW01 stays compact. Studio and the preview use the same bake order.
+    names = [part.name for part in meshes]
+    assert len(set(names)) == len(names), "duplicate part; fix: give each mesh a unique name"
+    (output / "crosswind.names").write_text("".join(name + "\n" for name in names), encoding="utf-8")
+
+
 def save():
     from PIL import Image
     from distant import encode
 
     build()
+    save_names()
     (output / "crosswind-far.bin").write_bytes(encode(meshes))
     tile = Image.open(Path(__file__).with_name("azulejo.jpg")).convert("RGBA")
     tile = tile.resize((128, 128), Image.Resampling.LANCZOS)

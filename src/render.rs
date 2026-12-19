@@ -8,6 +8,8 @@ mod courier;
 mod coverage;
 mod fall;
 mod festival;
+#[cfg(studio_preview)]
+mod winter;
 pub(crate) use festival::pigment;
 mod materials;
 mod occlusion;
@@ -326,6 +328,8 @@ pub(crate) fn project(s: &State, aspect: f32, [x, y, z]: [f32; 3]) -> Option<[f3
 struct Art {
     harbor: Vec<festival::Part>,
     sky: Batch,
+    #[cfg(studio_preview)]
+    winter: winter::Art,
     ground: landscape::Terrain,
     survey: PipelineId,
     props: Vec<[Batch; 2]>,
@@ -355,6 +359,8 @@ struct Ink {
     phone: Option<crate::handheld::DisplayPad>,
     state: State,
     picture: crate::Picture,
+    #[cfg(studio_preview)]
+    winter: crate::studio::Winter,
     camera: coop_camera::Camera,
     motion: cadence::Motion,
     arena: Option<crate::ArenaView>,
@@ -476,6 +482,10 @@ impl Producer for Ink {
             include_str!("effects.wgsl"),
             include_str!("crosswind.wgsl")
         );
+        #[cfg(studio_preview)]
+        let winter_shader = [shader, include_str!("winter.wgsl")].concat();
+        #[cfg(studio_preview)]
+        let shader = winter_shader.as_str();
         #[cfg(feature = "handheld")]
         {
             r.texture(
@@ -564,8 +574,11 @@ impl Producer for Ink {
                 Batch::new(solid, g).keys(0..1),
             ]
         };
+        let harbor = festival::register(r);
         self.art = Some(Art {
-            harbor: festival::register(r),
+            #[cfg(studio_preview)]
+            winter: winter::register(r, screen, &harbor),
+            harbor,
             sky: Batch::new(sky, screen).keys(0..1),
             ground: field,
             survey: solid,
@@ -607,6 +620,10 @@ impl Producer for Ink {
         for (owner, scene) in changes.of::<Scene>() {
             if let Some(scene) = scene {
                 self.picture = scene.picture;
+                #[cfg(studio_preview)]
+                {
+                    self.winter = scene.winter;
+                }
                 let previous = self.arena.filter(|_| self.picture.smoothing != 0);
                 self.motion.sync(previous, scene.arena);
                 self.arena = scene.arena;
@@ -765,6 +782,8 @@ impl Producer for Ink {
         } else {
             0
         } as usize;
+        #[cfg(studio_preview)]
+        winter::upload(self.winter, out);
         out.write(1, 0, &header);
         out.write(1, HEADER as u64, &crate::grapple::palette(&s, POSES, pose));
         #[cfg(feature = "handheld")]

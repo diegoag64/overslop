@@ -22,7 +22,11 @@ bun tools/vfx-editor/server.mjs --native ../overslop
 
 Open **Levels** in a WebGPU browser. Choose **Crosswind** or **The Basin**. Press **2** to fly, **3** to walk and **Shift+F** for the overview. Studio controls the camera and uses snapshots for navigation and inspection. Overslop draws the lit view with its own materials and animations. Restart Studio after changing game code or assets.
 
-[studio-preview.json](studio-preview.json) maps the baked Crosswind asset and generated Basin snapshot to the two preview worlds. Studio sets `EXACT_STUDIO_PREVIEW=1` only for the trusted preview build. The native schema example writes `target/levels/basin.exactlevel` and registers `studio.camera`. The WebAssembly entry point runs [the preview](src/studio.rs) without combat, sound, HUD or multiplayer. Normal builds keep the playable game.
+[studio-preview.json](studio-preview.json) maps the baked Crosswind asset and generated Basin snapshot to the two preview worlds. Studio sets `EXACT_STUDIO_PREVIEW=1` only for the trusted preview build. The native schema example writes `target/levels/basin.exactlevel` and registers `studio.camera` and `studio.crosswind.winter`. The WebAssembly entry point runs [the preview](src/studio.rs) without combat, sound, HUD or multiplayer. Normal builds keep the playable game.
+
+For a winter walk, visit `/levels/?winter` in Studio and choose **Walk the promenade**. The [winter renderer](src/render/winter.rs) adds twilight, violet fog, falling snow, snow on exposed surfaces, illuminated windows and street lamps to the native Crosswind preview. Lamps and ledges are visual only. Studio saves the settings locally for this bake.
+
+The [Crosswind bake](art/crosswind/bake.py) writes `assets/crosswind.names` alongside the mesh library. Keep them together when updating the art. Run `python3 art/crosswind/check.py` to check the names and distant meshes, and `EXACT_STUDIO_PREVIEW=1 cargo test --locked --lib winter` to check the preview messages and window pattern.
 
 Run `./game test preview_` to exercise the camera and generate the Basin snapshot in memory. The regular host tests compile the preview schema and check the terrain survey, geometry and spawns without touching a live export. To check the example entry point directly, run `EXACT_STUDIO_PREVIEW=1 cargo check --locked --example schema`.
 
