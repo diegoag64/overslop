@@ -43,23 +43,29 @@ impl Player {
         let [left, right] = self.comfort.hands(input);
         let gun = active && right.tracked && right.active;
         let hand = active && left.tracked && left.active;
-        let mut session = self.combat.practice.take().unwrap();
         let f = input.head.forward();
         let heading = f.x.atan2(-f.z);
         if self.tick == 0 && active {
-            self.yaw = session.live.players[0].pawn.yaw - heading;
+            self.yaw = self.combat.practice.as_ref().unwrap().live.players[0]
+                .pawn
+                .yaw
+                - heading;
         }
         let stick = input.hands[0].stick;
         let fire = gun && right.down(XrButton::Trigger);
         self.fire_ready = gun && (!fire || self.fire_ready);
         let pull = hand && left.down(XrButton::Trigger);
         if gun && fire && self.fire_ready {
-            let view = self.view(anchor, right, gun);
+            let mut view = self.view(anchor, right, gun);
+            self.shooting_origin(&mut view, elapsed);
             let (start, dir) = self.combat.barrel(&view);
             self.practice_input.fire = Some((vec(start), vec(dir)));
         } else if !gun {
             self.practice_input.fire = None;
         }
+        // The interpolation history checks which arena owns the sample.
+        // Leave the session in place until the trigger pose has been sampled.
+        let mut session = self.combat.practice.take().unwrap();
         let p = &mut self.practice_input;
         p.jump |= actions.pressed[JUMP];
         p.dash |= actions.pressed[DODGE];
@@ -170,7 +176,7 @@ impl Player {
         let me = session.live.players[0];
         self.combat.practice = Some(session);
         let mut view = self.view(anchor, right, gun && me.active());
-        if hand && me.active() {
+        if hand && me.active() && !self.aim.supported {
             let (start, dir) = launcher(view.origin, left);
             let pawn = me.pawn;
             let target = pawn.hook.or_else(|| {

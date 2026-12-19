@@ -42,6 +42,34 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
     var uv=q;
     var data=params;
     var offset=vec2f(0.);
+    if kind==327. {
+        // Intersect each eye's ray to the SAME contact with the glass.
+        // The reticle slides within the aperture as the eye moves and
+        // disappears behind its edge. No screen-space or cyclopean dot.
+        let axis=toWorld(view.gun[1].xyz);
+        let lateral=toWorld(view.gun[0].xyz);
+        let vertical=toWorld(view.gun[2].xyz);
+        let kick=view.gun[0].w*smoothstep(-.05,.29,1.-view.gun[0].w);
+        let center=view.eye.xyz+toWorld(view.gun[3].xyz)+axis*(size.x-.023*kick)+vertical*size.y;
+        let glass=center+size.z*(q.x*lateral+q.y*vertical);
+        let ray=at.xyz-eye();
+        let plane=dot(center-eye(),axis);
+        let along=dot(ray,axis);
+        let hit=eye()-center+ray*(plane/max(.001,along));
+        let aim=vec2f(dot(hit,lateral),dot(hit,vertical))/size.z;
+        let visible=plane>.055 && along>plane && dot(normalize(ray),axis)>.82;
+        let scale=clamp(.0034*plane/size.z,.05,.15);
+        return Paint(project(glass-view.eye.xyz,1.),unpack(at.w),glass,vec2f(kind,params.x),
+            vec3f(select(vec2f(9.),aim,visible),scale),q,params);
+    }
+    if kind==328. {
+        pos+=vec3f(q.x,0.,q.y)*at.w;
+        return Paint(project(pos-view.eye.xyz,1.),attr,pos,vec2f(kind,at.w),params,q,at.xyz);
+    }
+    if kind==329. {
+        pos+=(right*q.x+up*q.y)*max(.008,.006*d);
+        return Paint(project(pos-view.eye.xyz,1.),attr,pos,vec2f(kind,at.w),params,q,at.xyz);
+    }
     if kind==321. {
         let shape=params.x;
         let h=q.y*.5+.5;
@@ -253,6 +281,37 @@ fn radar(q:vec2f,destination:vec3f)->vec4f{
     let ink=vec3f(.049,.046,.108);
     let gold=vec3f(1.,.764,.117);
     var c=vec4f(p.color,1.);
+    if kind==327. {
+        let edge=select(max(abs(q.x),abs(q.y)),length(q),t>.5);
+        if edge>1. {discard;}
+        let rim=smoothstep(.88,.98,edge);
+        let color=select(p.color,vec3f(.12,1.,.57),p.local.y>.5);
+        let distance=length(q-p.normal.xy)/p.normal.z;
+        let aa=clamp(fwidth(distance)*.6,.07,.72);
+        let fill=1.-smoothstep(.86-aa,.86+aa,distance);
+        let keyline=1.-smoothstep(1.46-aa,1.46+aa,distance);
+        let tick=abs(distance-3.4)<.38 && min(abs(q.x-p.normal.x),abs(q.y-p.normal.y))>p.normal.z*.97;
+        var lens=vec4f(mix(vec3f(.05,.48,.68),color,rim),.06+.7*rim);
+        if tick {lens=vec4f(.25,1.,.92,.95);}
+        return mix(lens,vec4f(mix(ink,vec3f(1.,.075,.018),fill),1.),keyline);
+    }
+    if kind==328. {
+        let r=length(q);
+        if r>1. {discard;}
+        let band=floor(r*5.);
+        var stripe=select(vec3f(.89,.87,.66),vec3f(.024,.046,.092),band%2.==1.);
+        if r<.2 {stripe=select(vec3f(.019,.034,.074),gold,r>.145);}
+        if r>.86 {stripe=select(ink,gold,r>.91 && r<.97);}
+        if min(abs(q.x),abs(q.y))<.023 && r>.2 && r<.86 {stripe=vec3f(.04,.57,.71);}
+        let mark=length(q-p.color.xy);
+        if mark<max(.055,.0019*distance(eye(),p.world)) {stripe=vec3f(.009,1.,.64);}
+        return vec4f(stripe,1.);
+    }
+    if kind==329. {
+        let r=length(q);
+        if r>1. {discard;}
+        return vec4f(1.,.025+.8*(1.-smoothstep(.12,.32,r)),.045,1.-smoothstep(.4,1.,r));
+    }
     if kind==300. {
         let edge=abs(q.y);
         let core=1.-smoothstep(.22,.49,edge);

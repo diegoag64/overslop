@@ -8,6 +8,7 @@ use rogue_shooter_exact::motion::{Cast, Control, Motion};
 #[derive(Default)]
 pub struct Player {
     history: smoothing::History,
+    aim: crate::aim::Tracking,
     jab: melee::Jab,
     sweep: melee::Sweep,
     pub comfort: super::settings::Comfort,
@@ -102,6 +103,7 @@ pub struct Hook {
 }
 #[derive(Clone, Copy)]
 pub struct View {
+    pub supported: bool,
     pub tactical: bool,
     pub origin: [f32; 4],
     pub gun: [[f32; 4]; 4],
@@ -162,6 +164,7 @@ impl Player {
         self.body.vx = 0.;
         self.body.vy = 0.;
         self.controls.reset();
+        self.aim = Default::default();
         self.practice_input = Default::default();
         self.pending_jump = false;
         self.pending_slide = false;
@@ -196,6 +199,7 @@ impl Player {
         }
         self.start_ready = false;
         self.controls.reset();
+        self.aim = Default::default();
         self.fire_ready = false;
         self.pace = Pace::Blocked;
         self.hook_ready = false;
@@ -243,6 +247,7 @@ impl Player {
             self.pending_cast = None;
             self.pace = Pace::Blocked;
             self.controls.reset();
+            self.aim = Default::default();
             self.combat.disarm();
             self.vignette = 0.;
             self.board
@@ -296,7 +301,27 @@ impl Player {
             self.anchor = Some((input.recenters, anchor));
             self.yaw = (self.yaw + angle) % std::f32::consts::TAU;
         }
-        let gestures = active && (smooth || angle == 0.);
+        // One sampled weapon pose drives the mesh, optic, barrel and fire
+        // events. Leave the original input available for menu pointers.
+        let mut posed = *input;
+        let index = usize::from(!self.comfort.lefty());
+        let [support, gun] = self.comfort.hands(input);
+        let free = self.body.tether.is_none()
+            && !self.combat.pending_power
+            && !input.hands[0].down(XrButton::Secondary)
+            && (!self.combat.started || self.combat.health > 0);
+        if active {
+            posed.hands[index] = self.aim.sample(
+                self.combat.aiming,
+                self.combat.arsenal.id(),
+                gun,
+                support,
+                seconds,
+                free,
+            );
+        }
+        let input = &posed;
+        let gestures = active && (smooth || angle == 0.) && !self.aim.supported;
         self.sample_jab(input, now, anchor, gestures);
         let gain = self.movement_gain(input, active, actions.pressed[SPRINT]);
         if self.combat.practice.is_some() {
@@ -358,7 +383,8 @@ impl Player {
                 && (!self.combat.started || self.combat.health > 0)
                 && !right.down(XrButton::Trigger),
         );
-        let view = self.view(anchor, right, tracked);
+        let mut view = self.view(anchor, right, tracked);
+        self.shooting_origin(&mut view, elapsed);
         if shoot {
             self.combat.aim(&view);
         }
@@ -500,7 +526,7 @@ impl Player {
             self.remainder = 0;
         }
         let mut view = self.view(anchor, right, tracked);
-        if active && left.active && left.tracked {
+        if active && left.active && left.tracked && !self.aim.supported {
             let (start, dir) = launcher(view.origin, left);
             if !self.combat.started || self.combat.health > 0 {
                 let cable = self.body.cable().or_else(|| {
@@ -557,6 +583,7 @@ impl Player {
         gun[1][3] = arsenal.reload() as f32 / 104.;
         gun[2][3] = self.combat.barrier as f32 / 30.;
         View {
+            supported: self.aim.supported,
             tactical: self.pace == Pace::Tactical,
             origin,
             hook: None,
@@ -1335,6 +1362,112 @@ mod tests {
         assert_eq!(p.yaw, before);
         assert_eq!(p.vignette, 0.);
     }
+    #[test]
+    fn sight_zero_matches_the_baked_weapon() {
+        let mut p = Player::default();
+        let input = hands();
+        for (id, mm) in [
+            (0, 105.),
+            (1, 75.4),
+            (2, 103.),
+            (3, 86.3),
+            (4, 65.),
+            (5, 68.),
+            (7, 78.),
+        ] {
+            p.combat.arsenal.select(id);
+            let v = p.view([0.; 3], input.hands[1], true);
+            let (start, dir) = p.combat.barrel(&v);
+            let target_z = p.body.eye() + 0.095 + mm * 0.001;
+            let at = start[2] + (25. - start[1]) * dir[2] / dir[1];
+            assert!(
+                (at - target_z).abs() < 0.001,
+                "slot {id} misses sight by {} mm",
+                (at - target_z) * 1000.
+            );
+        }
+    }
+
+    #[test]
+    fn aim_range_matches_actual_trigger_contacts_both_hands() {
+        use exact_game_core::math::{Quat, Vec3};
+        for id in [0, 1, 2, 3, 4, 5, 7] {
+            for distance in [5, 10, 25, 50] {
+                let mut p = Player::default();
+                let mut input = hands();
+                let hand = usize::from(distance <= 10);
+                if hand == 0 {
+                    p.comfort.change(5, 1);
+                }
+                p.combat.arsenal.select(id);
+                p.combat.range.distance = distance;
+                let [_, d, h] = p.combat.range.center();
+                let gun = &mut input.hands[hand];
+                let mount = crate::aim::mount(id, true);
+                gun.aim.rotation = Quat::from_axis_angle(Vec3::X, (h - p.body.eye()).atan2(d));
+                gun.grip.position = gun.aim.forward() * 0.38 - gun.aim.up() * mount.sight;
+                let view = p.update(&input, true, 1, 0);
+                let (_, point) = p.combat.sight(&view);
+                let predicted = point.unwrap();
+                assert!((predicted[2] - h).abs() < 0.12);
+                input.hands[hand].buttons = XrButton::Trigger.bit();
+                p.update(&input, true, 1, 17_000_000);
+                assert_eq!(p.combat.range.last, Some(predicted), "gun {id} at {d} m");
+            }
+        }
+    }
+
+    #[test]
+    fn moving_trigger_between_ticks_keeps_the_visible_sight_origin() {
+        let mut p = Player::default();
+        let mut input = hands();
+        p.smoothing(true, 8_333_333);
+        p.combat.range.distance = 5;
+        input.hands[1].grip.position.z = -0.38;
+        input.hands[1].grip.position.y = -0.16;
+        p.update(&input, true, 1, 0);
+        input.hands[0].stick.x = 1.;
+        p.update(&input, true, 1, 16_666_667);
+        input.hands[1].buttons = XrButton::Trigger.bit();
+        let mut frame = p.update(&input, true, 1, 25_000_000);
+        let simulated = frame.origin[0];
+        p.smooth_view(&mut frame);
+        assert!((simulated - frame.origin[0]).abs() > 0.001);
+        let expected = p.combat.sight(&frame).1.unwrap();
+        assert!(p.combat.range.last.is_none());
+        input.hands[1].buttons = 0;
+        p.update(&input, true, 1, 33_333_334);
+        let actual = p.combat.range.last.unwrap();
+        for i in 0..3 {
+            assert!((expected[i] - actual[i]).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn aim_brace_releases_for_hook_and_lost_tracking() {
+        use exact_game_core::math::{Quat, Vec3};
+        let mut p = Player::default();
+        let mut input = hands();
+        p.combat.arsenal.select(1);
+        input.hands[0].grip.position = Vec3::new(0., 0.018, -0.27);
+        let view = p.update(&input, true, 1, 0);
+        assert!(view.supported && view.left.is_none());
+        input.hands[1].aim.rotation = Quat::from_axis_angle(Vec3::X, 0.02);
+        let view = p.update(&input, true, 1, 11_111_111);
+        assert!((0.001..0.012).contains(&view.gun[1][1]));
+        input.hands[0].buttons = XrButton::Trigger.bit();
+        let view = p.update(&input, true, 1, 22_222_222);
+        assert!(!view.supported && view.left.is_some());
+        p.combat.aiming.change(3, -1);
+        input.hands[1].tracked = false;
+        assert!(p.update(&input, true, 1, 33_333_333).weapon.is_none());
+        input.hands[1].tracked = true;
+        input.hands[1].aim.rotation = Quat::IDENTITY;
+        p.combat.aiming.change(2, 1);
+        let view = p.update(&input, true, 1, 44_444_444);
+        assert!((view.gun[1][1] - 5f32.to_radians().sin()).abs() < 1e-5);
+    }
+
     #[test]
     fn snap_once_around_leaning_head() {
         let mut player = Player::default();

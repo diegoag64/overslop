@@ -27,6 +27,15 @@ pub struct Trace {
 }
 
 impl Arsenal {
+    /// Probe the same nearest contact as a single direct shot. Damage and
+    /// hit reactions are confined to the scratch copy of the roster.
+    pub fn sight(&self, start: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
+        let mut probe = self.0.horde;
+        probe
+            .shoot(start, dir, 1, 0)
+            .map(|hit| hit.pos)
+            .or_else(|| crate::arsenal::wall(start, dir))
+    }
     pub fn solo(seed: u32, entry: u32) -> Self {
         Self(Box::new(State::run(seed, entry)))
     }

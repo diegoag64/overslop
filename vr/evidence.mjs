@@ -52,8 +52,8 @@ const images = lines.map(s => basename(s)).filter(s => /^[a-z0-9-]+-[01]\.png$/.
 const spectator = lines.map(s => basename(s)).filter(s => /^spectator-[a-z-]+\.png$/.test(s));
 const resize = lines.find(s => s.startsWith("Spectator half-size mean linear error "));
 if (!resize) throw Error("Missing preview check; fix: inspect the half-size spectator frame");
-if (spectator.length !== 12)
-  throw Error("Incomplete spectator gallery; fix: inspect all twelve desktop camera poses");
+if (spectator.length !== 13)
+  throw Error("Incomplete spectator gallery; fix: inspect all thirteen desktop camera poses");
 for (const name of spectator) copyFileSync(join(target, "debug", name), join(out, name));
 const poses = [...new Set(images.map(name => name.slice(0,-6)))];
 if (!poses.length || images.length !== poses.length * 2)
@@ -118,6 +118,7 @@ add("PCVR spectator", [
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["Aiming and range", "aim-settings aim-yellowjacket aim-comet aim-solar aim-prism aim-sidewinder aim-wildfire aim-breacher aim-left aim-laser aim-hit", "The right eye looks through each optic. The left-handed Comet uses the left eye. The final pair of poses shows a laser and a recorded hit on the 5 m plate."],
   ["Comfort", "comfort comfort-clear comfort-motion comfort-left", "The Comfort tab, the same forward movement with the vignette off and strong, then the left-hand weapon and right-hand launcher. Compare the unmasked spectator recording view."],
   ["Tactical sprint and defenses", "defense-ready defense-recovery defense-tactical defense-guard", "The wrist shows Mend and Failsafe before and after a hit. A double tap on Sprint activates the gold TAC indicator and advances Pacemaker. A dodge adds temporary guard to stored shield."],
   ["Physical melee", "punch-ready punch-impact punch-follow melee-fang", "A tracked left jab lands once during a Yellowjacket reload. The target loses 42 HP and the gun keeps reloading. A separate right-hand sweep with Fang hits once without a trigger press."],

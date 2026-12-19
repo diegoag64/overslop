@@ -85,7 +85,11 @@ impl Scene {
             .chain(rogue_shooter_exact::vr::harbor())
             .chain(rogue_shooter_exact::vr::couriers())
             .chain(rogue_shooter_exact::vr::dynamic_meshes())
-            .chain(rogue_shooter_exact::vr::weapons())
+            .chain(
+                rogue_shooter_exact::vr::weapons()
+                    .enumerate()
+                    .map(super::launcher::with_optic),
+            )
             .chain([box_mesh(-4.)])
             .chain(rogue_shooter_exact::vr::gloves())
             .chain([super::launcher::mesh()])
@@ -684,6 +688,12 @@ pub fn frame(
         // It reverses as the player approaches the grip and stops at rest.
         let [x, y, z] = std::array::from_fn(|i| hook.end[i] - hook.start[i]);
         offhand[1][3] = -hook.extension.powi(2) * x.hypot(y).hypot(z);
+    }
+    // The empty component stores the optic axis in model centimetres.
+    if menu.aiming.holo() {
+        if let Some(id) = view.weapon {
+            offhand[3][3] = (crate::aim::mount(id, true).sight - crate::aim::BASE) * 100.;
+        }
     }
     // All menus stow the launcher and use its transform for the board.
     if let Some(board) = view.board {

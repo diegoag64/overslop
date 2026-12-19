@@ -186,10 +186,39 @@ pause panel, X or the pause button resumes play.
 Restarting or ending an existing run requires a second selection. Choose
 **Cancel** to keep the run. Both actions keep your PCVR settings.
 
+### Aim and practice range
+
+From **Options**, flick the right stick left once from **Settings**, or
+press D-pad Up three times on the first row. Choose **Aim**. Move the
+left stick or D-pad to adjust each row. **A** saves and **X** cancels.
+
+- **Sight** defaults to Holo. Bring the sight up to your aiming eye.
+  The dot appears only through the lens. It follows the barrel's expected
+  contact point, including the offset at close range. The sight axis and
+  muzzle ray meet at 25 m. Original keeps the unmodified weapon art.
+- **Laser** starts off. Choose Dot to mark the first contact or Beam to
+  also see the path. A sweep weapon shows the center of its attack cone.
+  Fang uses its usual melee controls.
+- **Grip pitch** rotates the model and firing direction together, from
+  −20° to +20° in 5° steps. Positive angles raise the muzzle. Start at 0°.
+- **Aim smoothing** starts off. Light, Medium and Strong filter small
+  rotations with increasing delay. Grip position and head tracking stay live.
+- **Two-hand brace** is on by default. Bring the free controller under
+  the front of the gun for extra stabilization. The launcher stows and
+  the sight edge turns green. Move the hand away or pull the grapple
+  trigger to release. Keep some space between the controllers.
+
+In **Free Roam**, face down the road from the waterfall spawn. Tap D-pad
+Right to bring up a target at 5 m. Use Left and Right to cycle through
+Off, 5, 10, 25 and 50 m. You can also choose **Roam target** in Aim.
+The plate stays in the world as you move. A mint mark records your last
+hit and the label shows the distance from the bullseye in millimetres.
+Starting a run clears the plate. Distance is measured from spawn.
+
 ### Comfort
 
 Open **Options** from the main menu or pause menu. Flick the right stick
-left once from **Settings** to reach **Comfort**, or press D-pad Up twice
+left twice from **Settings** to reach **Comfort**, or press D-pad Up twice
 on the top row. Use the left stick or D-pad to choose and edit a row.
 Press **A** to save all pages or **X** to cancel. Existing installs keep
 their settings and start with the defaults below.
@@ -438,7 +467,10 @@ Arc Comet purchase, a simulated defeat and a retry at a different crossroad.
 The menu uses the SVG from web/index.html. If that wordmark changes, run
 `bun --install=force vr/wordmark.mjs` to rebuild the bundled texture.
 The verification also checks fixed-world materials, a 1 mm motion over the
-pool, animated falls and all three options pages during a paused edit.
+pool, animated falls and all four options pages during a paused edit.
+The aim sequence captures each ranged weapon through the right eye,
+the left-handed Arc Comet, the laser and a plate hit. Trigger tests
+compare the predicted and actual contacts at all four distances.
 Compare `comfort-clear` with `comfort-motion` for identical movement with and
 without the vignette. Both eyes must retain the same central pixels.
 `comfort-left` shows the mirrored equipment. The spectator capture of
@@ -473,7 +505,7 @@ and transfer, but excludes SteamVR, OBS and streaming.
 Open the **Artifacts** tab on the pull request. The verification report
 shows tests, image checks and timings. The galleries pair left and right
 eye views by feature. The desktop comparison shows two reference frames.
-The spectator gallery shows twelve 16:9 captures from the desktop camera.
+The spectator gallery shows thirteen 16:9 captures from the desktop camera.
 Live headset observations are separate from the synthetic results.
 
 On Windows, run `bun vr/evidence.mjs` at a clean commit to preview the

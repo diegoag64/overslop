@@ -528,6 +528,26 @@ pub fn instances(
     for (age, hit) in &combat.effects.punches {
         out.contact(hit, *age as f32, 0.);
     }
+    if !menu && !combat.started && combat.range.distance != 0 {
+        let plate = combat.range;
+        let [x, y, z] = plate.center();
+        let radius = crate::aim::RADIUS;
+        let mark = plate.last.map_or([3., 3., 0.], |p| {
+            [(p[0] - x) / radius, (p[2] - z) / radius, 0.]
+        });
+        out.line([x, y, z - 1.68], [x, y, z - 0.46], 0.046, 0x202743, 1.);
+        out.push(328., [x, y, z], radius, mark, ZERO);
+        let label = if let Some(p) = plate.last {
+            format!(
+                "{} M   {:.0} MM",
+                plate.distance,
+                (p[0] - x).hypot(p[2] - z) * 1000.
+            )
+        } else {
+            format!("{} M", plate.distance)
+        };
+        out.text([x, y, z + radius + 0.14], 1., &label, 324., 0.);
+    }
     for shot in &combat.effects.shots {
         out.shot(shot);
     }
@@ -536,6 +556,45 @@ pub fn instances(
     }
     if let Some(id) = view.weapon.filter(|_| !menu) {
         let gun = &combat.arsenal;
+        let holo = combat.aiming.holo();
+        let laser = combat.aiming.laser();
+        if id != FANG && gun.reload() == 0 && (holo || laser != 0) {
+            let m = crate::aim::mount(id, holo);
+            let (start, stop) = combat.sight(view);
+            let (_, dir) = combat.barrel(view);
+            if laser != 0 && stop != Some(start) {
+                let end = stop.unwrap_or_else(|| std::array::from_fn(|i| start[i] + dir[i] * 95.));
+                if laser == 2 {
+                    out.line(start, end, 0.0015, 0xff2f42, 0.77);
+                }
+                if stop.is_some() {
+                    // Bias towards the muzzle to clear the contacted surface.
+                    out.push(
+                        329.,
+                        std::array::from_fn(|i| end[i] - 0.018 * dir[i]),
+                        0.,
+                        ZERO,
+                        ZERO,
+                    );
+                }
+            }
+            if holo {
+                let focus = stop.unwrap_or_else(|| {
+                    std::array::from_fn(|i| start[i] + dir[i] * crate::aim::ZERO)
+                });
+                out.push(
+                    327.,
+                    focus,
+                    m.accent as f32,
+                    [m.rail, m.sight, m.radius],
+                    [
+                        f32::from(matches!(id, 1 | 3)),
+                        f32::from(view.supported),
+                        0.,
+                    ],
+                );
+            }
+        }
         let label = if id == FANG {
             "MELEE".to_string()
         } else if gun.reload() > 0 {

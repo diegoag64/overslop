@@ -39,11 +39,18 @@ impl Dpad {
             if fresh {
                 if in_menu {
                     left.stick = Vec2::new(x as f32, y as f32);
-                } else {
+                } else if y != 0 {
                     left.buttons |= if y < 0 {
                         XrButton::Primary
                     } else {
                         XrButton::Secondary
+                    }
+                    .bit();
+                } else {
+                    left.buttons |= if x < 0 {
+                        XrButton::DpadLeft
+                    } else {
+                        XrButton::DpadRight
                     }
                     .bit();
                 }

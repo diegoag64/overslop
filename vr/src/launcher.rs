@@ -81,6 +81,35 @@ impl Builder {
     }
 }
 
+// Add a rail and enamel hood to the four guns without an authored optic.
+// Their vertices use centimetres. Part 3 follows the receiver joint and
+// disappears together with the lens when Original sights are selected.
+pub fn with_optic((id, mesh): (usize, Mesh)) -> Mesh {
+    if !matches!(id, 0 | 2 | 4 | 5) {
+        return mesh;
+    }
+    let m = crate::aim::mount(id, true);
+    let mut b = Builder(mesh);
+    let y = (m.rail - 0.01) * 100.;
+    let h = (m.sight - crate::aim::BASE) * 100.;
+    let r = m.radius * 100.;
+    let mut plate = |x, z, w: f32, d: f32, t: f32, color| {
+        // A four-sided prism has corners at 45 degrees.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        b.prism(1, [x, y, z], [w * half, d * 0.5, t * half], 4, color, 3);
+    };
+    plate(0., h - r - 1.23, 2. * r + 1.1, 3.65, 2.5, INK);
+    plate(0., h - r - 0.52, 2. * r + 1.28, 3.79, 0.42, m.accent);
+    for sign in [-1., 1.] {
+        plate(sign * (r + 0.25), h, 0.50, 1.72, 2. * r + 0.5, INK);
+        plate(sign * (r + 0.28), h + 0.5, 0.25, 1.85, r, m.accent);
+        plate(sign * (r + 0.28), h - 0.58, 0.26, 1.86, 0.29, LIGHT);
+    }
+    plate(0., h + r + 0.23, 2. * r + 0.96, 1.72, 0.46, INK);
+    plate(0., h + r + 0.27, r * 1.62, 1.83, 0.21, STEEL);
+    b.0
+}
+
 pub fn mesh() -> Mesh {
     let mut b = Builder(Mesh {
         vertices: vec![],

@@ -149,7 +149,16 @@ impl Player {
             (self.body.x - x).powi(2) + (self.body.y - y).powi(2) + (self.body.eye() - z).powi(2);
         (d < 1.).then_some((old, self.remainder as f32 * 1e-9))
     }
+    // A sampled trigger can precede the next tick. Advance the display
+    // phase to this input's timestamp before retaining its muzzle. At the
+    // tick boundary the current body becomes the next interval's start.
+    pub(super) fn shooting_origin(&self, v: &mut View, elapsed: i64) {
+        self.interpolate_origin(v, elapsed as f32 * 60e-9);
+    }
     pub fn smooth_view(&self, v: &mut View) {
+        self.interpolate_origin(v, 0.);
+    }
+    fn interpolate_origin(&self, v: &mut View, advance: f32) {
         let Some((old, phase)) = self.sample() else {
             return;
         };
@@ -157,7 +166,7 @@ impl Player {
             .into_iter()
             .enumerate()
         {
-            let correction = (old.eye[i] - current) * (1. - phase);
+            let correction = (old.eye[i] - current) * (1. - phase - advance).max(0.);
             v.origin[i] += correction;
             if let Some(hook) = &mut v.hook {
                 hook.start[i] += correction;

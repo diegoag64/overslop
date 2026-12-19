@@ -86,19 +86,22 @@ struct Paint {
             let clip=view.clip*vec4f(pos,1.);
             return Paint(clip,view.combat.xyz,vec3f(0.),vec2f(230.,view.combat.w),pos,point.xz*125.+.5,point);
         }
-        // The mesh recoils about the grip. Aim and hit tests stay in the
-        // sampled controller frame, with no camera movement.
+        // Axial recoil keeps the sight parallel to the sampled aim. Only
+        // reloads and melee swings rotate the receiver away from that axis.
         let glove=size.w<= -7.;
         let left=size.w== -8.;
-        let j=3u*select(min(paint>>24u,2u),paint>>24u,glove);
+        let hood=!glove && (paint>>24u)==3u;
+        if hood && view.offhand[3].w<=0. {
+            return Paint(vec4f(0.,0.,-1.,1.),vec3f(0.),point,vec2f(0.),point,vec2f(0.),point);
+        }
+        let j=3u*select(paint>>24u,0u,hood);
         let a=view.rig[j];let b=view.rig[j+1u];let c=view.rig[j+2u];
         let bone=transpose(mat3x3f(a.xyz,b.xyz,c.xyz));
         let kick=select(view.gun[0].w*smoothstep(-.05,.29,1.-view.gun[0].w),0.,left);
         let id=u32(view.gun[3].w);
-        let recoil=array<f32,8>(.069,.054,.082,.058,.094,.127,0.,.161);
         let reload=sin(view.gun[1].w*3.141593);
         let cut=select(0.,sin(view.gun[0].w*3.141593),id==6u);
-        let angle=kick*kick*recoil[id]+.23*reload-.94*cut;
+        let angle=.23*reload-.94*cut;
         let lift=mat3x3f(vec3f(1.,0.,0.),vec3f(0.,cos(angle),sin(angle)),vec3f(0.,-sin(angle),cos(angle)));
         let p=(bone*point+vec3f(a.w,b.w,c.w))*.01+select(vec3f(0.),bone*edge*select(.0013,.00075,glove),ink);
         let tilt=.34*reload+cut*(view.gun[0].w-.5)*3.;
@@ -181,6 +184,12 @@ fn damageInk(color:vec3f,ray:vec3f)->vec4f{
         return vec4f(bar,1.);
     }
 
+    // Bore out the solid decorative glass, including the outline pass.
+    // Keep the original bezel, mounting shoe and exterior profile.
+    let axis=view.offhand[3].w;
+    let weapon=view.gun[3].w;
+    if axis>0. && (weapon==1. || weapon==3.) && (model==200. || model== -9.) &&
+       p.surface.y==1. && length(p.local.xz-vec2f(0.,axis))<select(1.79,2.38,weapon==3.) {discard;}
     if model== -9. {return displayInk(p.world,vec3f(.049,.058,.092));}
     // The launcher uses its own part IDs. Gloves have no weapon-coil ink.
     let launcher=model==198.;

@@ -6,6 +6,7 @@ enum Page {
     Settings,
     Controls,
     Comfort,
+    Aim,
 }
 
 use super::controls::{Bindings, ACTIONS};
@@ -141,6 +142,8 @@ pub struct Menu {
     saved_bindings: Bindings,
     row_bindings: Bindings,
     page: Page,
+    pub aiming: crate::aim::Settings,
+    saved_aiming: crate::aim::Settings,
     pub comfort: Comfort,
     saved_comfort: Comfort,
     page_ready: bool,
@@ -163,18 +166,21 @@ impl Menu {
             .then(|| std::env::var_os("LOCALAPPDATA"))
             .flatten()
             .map(|dir| PathBuf::from(dir).join("Overslop/pcvr-v1.bin"));
-        let ((stored, levels, gloves, bindings, spectator), motion, comfort) = file
+        let ((stored, levels, gloves, bindings, spectator), motion, comfort, aiming) = file
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|d| {
-                let (data, comfort) = Comfort::unpack(&d)?;
+                let old = 10 + ACTIONS.len() + 2 + comfort::LABELS.len();
+                let (data, aiming) = crate::aim::Settings::unpack(&d, old)?;
+                let (data, comfort) = Comfort::unpack(data)?;
                 let (data, motion) = MotionOptions::unpack(data)?;
-                Some((decode(data)?, motion, comfort))
+                Some((decode(data)?, motion, comfort, aiming))
             })
             .unwrap_or((
                 (PRESETS[2], DEFAULT_MIX, false, Bindings::default(), false),
                 MotionOptions::default(),
                 Comfort::default(),
+                crate::aim::Settings::default(),
             ));
         let quality = if let Some(name) = preset {
             PRESETS[NAMES
@@ -197,6 +203,8 @@ impl Menu {
             page: Page::Settings,
             comfort,
             saved_comfort: comfort,
+            aiming,
+            saved_aiming: aiming,
             page_ready: false,
             quality,
             saved: quality,
@@ -228,6 +236,7 @@ impl Menu {
         self.open = true;
         self.page = Page::Settings;
         self.saved_comfort = self.comfort;
+        self.saved_aiming = self.aiming;
         self.row = 0;
         self.saved_motion = self.motion;
         self.saved = self.quality;
@@ -259,6 +268,7 @@ impl Menu {
         if press && self.open {
             if undo {
                 self.comfort = self.saved_comfort;
+                self.aiming = self.saved_aiming;
                 self.motion = self.saved_motion;
                 self.quality = self.saved;
                 self.levels = self.saved_levels;
@@ -276,6 +286,7 @@ impl Menu {
                             self.bindings.bytes(),
                             &[u8::from(self.spectator), self.motion.bits()],
                             self.comfort.bytes(),
+                            self.aiming.bytes(),
                         ]
                         .concat(),
                     )
@@ -299,7 +310,8 @@ impl Menu {
                 let backwards = switch && r.stick.x < 0.;
                 self.page = match (self.page, backwards) {
                     (Page::Settings, false) | (Page::Comfort, true) => Page::Controls,
-                    (Page::Controls, false) | (Page::Settings, true) => Page::Comfort,
+                    (Page::Controls, false) | (Page::Aim, true) => Page::Comfort,
+                    (Page::Comfort, false) | (Page::Settings, true) => Page::Aim,
                     _ => Page::Settings,
                 };
                 self.row_bindings = self.bindings;
@@ -325,9 +337,12 @@ impl Menu {
                         Page::Settings => MIX_START + MIX_LABELS.len(),
                         Page::Controls => ACTIONS.len() + 3,
                         Page::Comfort => comfort::LABELS.len(),
+                        Page::Aim => crate::aim::LABELS.len(),
                     };
                     self.row =
                         (self.row as i32 - y.signum() as i32).rem_euclid(rows as i32) as usize;
+                } else if self.page == Page::Aim {
+                    self.aiming.change(self.row, x.signum() as i32);
                 } else if self.page == Page::Comfort {
                     self.comfort.change(self.row, x.signum() as i32);
                 } else if self.page == Page::Controls {
@@ -365,21 +380,24 @@ impl Menu {
         for (x, label, page) in [
             (40, "SETTINGS", Page::Settings),
             (256, "CONTROLS", Page::Controls),
-            (495, "COMFORT", Page::Comfort),
+            (479, "COMFORT", Page::Comfort),
+            (682, "AIM", Page::Aim),
         ] {
             canvas.text(x, 15, label, if self.page == page { gold } else { white });
         }
         canvas.text(
-            711,
+            807,
             15,
             if self.frame && self.row == 0 {
-                "UP / R STICK"
+                "UP / RS"
             } else {
-                "R STICK  L/R"
+                "RS L/R"
             },
             green,
         );
-        let rows: Vec<_> = if self.page == Page::Comfort {
+        let rows: Vec<_> = if self.page == Page::Aim {
+            crate::aim::LABELS.to_vec()
+        } else if self.page == Page::Comfort {
             comfort::LABELS.to_vec()
         } else if self.page == Page::Controls {
             ACTIONS
@@ -409,7 +427,9 @@ impl Menu {
                 if selected { gold } else { [35, 47, 76, 255] },
             );
             canvas.text(64, y, label, if selected { ink } else { white });
-            let value = if self.page == Page::Comfort {
+            let value = if self.page == Page::Aim {
+                self.aiming.value(i)
+            } else if self.page == Page::Comfort {
                 self.comfort.value(i)
             } else if self.page == Page::Controls {
                 if i > ACTIONS.len() {
@@ -449,7 +469,13 @@ impl Menu {
                 if selected { ink } else { green },
             );
         }
-        if self.page == Page::Comfort {
+        if self.page == Page::Aim {
+            canvas.rect(38, 397, 948, 3, [60, 80, 107, 255]);
+            canvas.text(64, 422, crate::aim::HINTS[self.row], green);
+            canvas.text(64, 505, "SIGHTS ZEROED AT 25 M", white);
+            canvas.text(64, 553, "FREE ROAM   PRACTICE RANGE", white);
+            canvas.text(64, 601, "D-PAD L/R   CHANGE DISTANCE", white);
+        } else if self.page == Page::Comfort {
             canvas.rect(38, 397, 948, 3, [60, 80, 107, 255]);
             canvas.text(64, 422, comfort::HINTS[self.row], green);
             canvas.text(

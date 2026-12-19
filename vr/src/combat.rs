@@ -8,6 +8,8 @@ pub const BYTES: usize = 16 + SLOTS * BOT_BYTES;
 
 #[derive(Default, Clone)]
 pub struct Combat {
+    pub aiming: crate::aim::Settings,
+    pub range: crate::aim::Range,
     pub practice: Option<Box<rogue_shooter_exact::crosswind::session::Session>>,
     pub transfer: Option<Motion>,
     pub started: bool,
@@ -67,6 +69,7 @@ impl Combat {
         let id = self.arsenal.id();
         *self = Self {
             started: true,
+            aiming: self.aiming,
             ..Default::default()
         };
         self.arsenal.select(id);
@@ -88,6 +91,25 @@ impl Combat {
         let shot = self.shot(v);
         (shot.muzzle, shot.dir)
     }
+    pub fn sight(&self, v: &View) -> ([f32; 3], Option<[f32; 3]>) {
+        let Shot { muzzle, grip, dir } = self.shot(v);
+        let stop = if let Some(session) = &self.practice {
+            let vec = |[x, y, z]: [f32; 3]| exact_game_core::math::Vec3::new(x, y, z);
+            session
+                .live
+                .vr_sight(vec(muzzle), vec(dir))
+                .map(|p| [p.x, p.y, p.z])
+        } else if !world::clear(grip, muzzle) {
+            // Don't draw a laser backwards through the gun when the barrel
+            // has clipped into cover. The firing check also refuses this ray.
+            Some(muzzle)
+        } else {
+            self.range
+                .intersect(muzzle, dir)
+                .or_else(|| self.arsenal.sight(muzzle, dir))
+        };
+        (muzzle, stop)
+    }
     fn shot(&self, v: &View) -> Shot {
         let [x, y, z, yaw] = v.origin;
         let (s, c) = yaw.sin_cos();
@@ -96,18 +118,14 @@ impl Combat {
         let grip = [x + pos[0], y + pos[1], z + pos[2]];
         let dir = rotate(v.gun[1]);
         let up = rotate(v.gun[2]);
-        // Barrel offsets from the baked rigs, measured from the grip.
-        let (reach, rise) = [
-            (0.26, 0.095),
-            (0.45, 0.099),
-            (0.45, 0.0983),
-            (0.56, 0.095),
-            (0.18, 0.1004),
-            (0.33, 0.105),
-            (0., 0.),
-            (0.42, 0.097),
-        ][self.arsenal.id()];
-        let muzzle = std::array::from_fn(|i| grip[i] + reach * dir[i] + rise * up[i]);
+        let id = v.weapon.unwrap_or_else(|| self.arsenal.id());
+        let mount = crate::aim::mount(id, self.aiming.holo());
+        let muzzle = std::array::from_fn(|i| grip[i] + mount.reach * dir[i] + mount.bore * up[i]);
+        // Intersect the optical axis at the zero distance. Preserve the
+        // muzzle origin for nearby cover, contact effects and audio.
+        let slope = (mount.sight - mount.bore) / (crate::aim::ZERO - mount.reach);
+        let length = 1f32.hypot(slope);
+        let dir = std::array::from_fn(|i| (dir[i] + slope * up[i]) / length);
         Shot { grip, muzzle, dir }
     }
     pub fn step(&mut self, body: &Motion) {
@@ -204,7 +222,20 @@ impl Combat {
             feedback.equipment(1, strength, ms);
             if world::clear(eye, shot.grip) && world::clear(shot.grip, shot.muzzle) {
                 let before = self.horde.bots;
-                let trace = self.arsenal.shoot(*body, shot.muzzle, shot.dir);
+                let plate = (!self.started && id != rogue_shooter_exact::arsenal::FANG)
+                    .then(|| self.range.intersect(shot.muzzle, shot.dir))
+                    .flatten();
+                let trace = if let Some(pos) = plate {
+                    self.range.last = Some(pos);
+                    self.confirm = 7;
+                    feedback.play("hit", Some(pos), 0.8, 1.);
+                    vr::Trace {
+                        wall: Some(pos),
+                        ..Default::default()
+                    }
+                } else {
+                    self.arsenal.shoot(*body, shot.muzzle, shot.dir)
+                };
                 let mut damaged = before
                     .iter()
                     .zip(&self.arsenal.state().horde.bots)

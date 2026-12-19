@@ -288,6 +288,14 @@ impl Match {
         self.contact_along(i, view, eye, dir, distance)
     }
 
+    #[cfg(feature = "vr")]
+    pub fn vr_sight(&self, eye: Vec3, dir: Vec3) -> Option<Vec3> {
+        let range = map::trace(eye, dir, 95.);
+        self.contact_along(0, None, eye, dir, range)
+            .map(|(_, p)| p)
+            .or_else(|| (range < 95.).then_some(eye + dir * range))
+    }
+
     fn contact_along(
         &self,
         i: usize,

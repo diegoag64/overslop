@@ -38,6 +38,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "preview",
         "controls",
         "comfort",
+        "aim-settings",
         "cancel",
         "resume",
         "animated",
@@ -115,6 +116,16 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "comfort-clear",
         "comfort-motion",
         "comfort-left",
+        "aim-yellowjacket",
+        "aim-comet",
+        "aim-solar",
+        "aim-prism",
+        "aim-sidewinder",
+        "aim-wildfire",
+        "aim-breacher",
+        "aim-left",
+        "aim-laser",
+        "aim-hit",
     ]
     .into_iter()
     .enumerate()
@@ -237,6 +248,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                     | "preview"
                     | "controls"
                     | "comfort"
+                    | "aim-settings"
                     | "cancel"
                     | "resume"
             )
@@ -301,7 +313,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             if label == "controls" {
                 pair.input.hands[1].stick.x = 1.;
             }
-            if label == "comfort" {
+            if matches!(label, "comfort" | "aim-settings") {
                 edge(&mut pair.input, 0);
                 pair.input.hands[1].stick.x = 1.;
             }
@@ -643,6 +655,68 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
         }
+        if label.starts_with("aim-") && label != "aim-settings" {
+            use exact_game_core::math::{Quat, Vec3};
+            let submissions = pair.submissions;
+            pair = synthetic();
+            pair.submissions = submissions;
+            basin.player = Default::default();
+            basin.menu.comfort = Default::default();
+            basin.menu.aiming = Default::default();
+            let id = match label {
+                "aim-yellowjacket" => 0,
+                "aim-comet" | "aim-left" => 1,
+                "aim-solar" => 2,
+                "aim-prism" => 3,
+                "aim-wildfire" => 5,
+                "aim-breacher" => 7,
+                _ => 4,
+            };
+            let left = label == "aim-left";
+            if left {
+                basin.menu.comfort.change(5, 1);
+            }
+            let laser = matches!(label, "aim-laser" | "aim-hit");
+            if laser {
+                basin.menu.aiming.change(1, -1);
+            }
+            basin.menu.aiming.change(5, if laser { 1 } else { 2 });
+            basin.player.combat.arsenal.select(id);
+            let range = crate::aim::Range {
+                distance: basin.menu.aiming.distance(),
+                last: None,
+            };
+            let [_, d, h] = range.center();
+            let mount = crate::aim::mount(id, true);
+            let eye = basin.player.body.eye();
+            let gun = &mut pair.input.hands[usize::from(!left)];
+            gun.active = true;
+            gun.tracked = true;
+            let pitch = (h - eye).atan2(d);
+            gun.aim.rotation = Quat::from_axis_angle(Vec3::X, pitch);
+            gun.grip.position = gun.aim.forward() * 0.38 - gun.aim.up() * mount.sight
+                + Vec3::X * if left { -0.032 } else { 0.032 };
+            if laser {
+                gun.grip.position = Vec3::new(0.20, -0.25, -0.46);
+                let aim = Vec3::new(0., h - eye, -d) - gun.grip.position;
+                let lift = aim.y.atan2(aim.x.hypot(aim.z)) - (mount.bore / aim.length()).asin();
+                gun.aim.rotation = Quat::from_axis_angle(Vec3::Y, (-aim.x).atan2(-aim.z))
+                    * Quat::from_axis_angle(Vec3::X, lift);
+            }
+            let last = if label == "aim-hit" { 26 } else { 5 };
+            for i in 0..=last {
+                pair.time = xr::Time::from_nanos(basin.previous.unwrap_or_default() + 16_666_667);
+                if label == "aim-hit" && i == 2 {
+                    pair.input.hands[1].buttons = host::input::XrButton::Trigger.bit();
+                }
+                if i == 3 {
+                    pair.input.hands[1].buttons = 0;
+                }
+                if i < last {
+                    basin.frames(&pair, true)?;
+                }
+            }
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
         if label.starts_with("defense-") {
@@ -719,6 +793,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 | "punch-impact"
                 | "defense-tactical"
                 | "comfort-motion"
+                | "aim-laser"
         ) {
             let shot = spectator::Snapshot::capture(basin, &pair);
             let mut pixels = desktop.render(shot, spectator::SIZE)?.to_vec();
@@ -805,10 +880,16 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         }
         if matches!(
             label,
-            "graphics" | "graphics-lean" | "preview" | "controls" | "comfort" | "cancel"
+            "graphics"
+                | "graphics-lean"
+                | "preview"
+                | "controls"
+                | "comfort"
+                | "aim-settings"
+                | "cancel"
         ) {
             let changed = basin.menu.quality != original;
-            if changed != matches!(label, "preview" | "controls" | "comfort")
+            if changed != matches!(label, "preview" | "controls" | "comfort" | "aim-settings")
                 || basin.menu.open != (label != "cancel")
                 || basin.player.combat.paint() != paused
             {
@@ -862,6 +943,35 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 ReplyBody::Fault { reason, .. } => return Err(reason.into()),
                 _ => {}
             }
+        }
+        if label.starts_with("aim-") && !matches!(label, "aim-settings" | "aim-laser" | "aim-hit") {
+            // Only the eye behind the sight sees the red core. Check its
+            // position against the actual collision, including parallax.
+            let view = basin.last_view.unwrap().0;
+            let (_, Some([_, depth, z])) = basin.player.combat.sight(&view) else {
+                return Err(
+                    "no predicted contact. fix: align the sight fixture with the plate".into(),
+                );
+            };
+            let y = 480. - 480. / 0.75f32.tan() * (z - view.origin[2]) / depth;
+            for (eye, pixels) in images.iter().enumerate() {
+                let mut red = 0;
+                for row in y.round() as usize - 3..=y.round() as usize + 3 {
+                    for col in 477..483 {
+                        let i = (row * 960 + col) * 4;
+                        if pixels[i] > 185 && pixels[i + 1] < 120 && pixels[i + 2] < 105 {
+                            red += 1;
+                        }
+                    }
+                }
+                println!("{label}: {red} marker pixels in eye {eye}");
+                if (red >= 2) != (eye == usize::from(label != "aim-left")) {
+                    return Err(format!("reticle mismatch at {label} eye {eye}. fix: project the shot through the lens from each eye").into());
+                }
+            }
+        }
+        if label == "aim-hit" && basin.player.combat.range.last.is_none() {
+            return Err("range shot missed. fix: check muzzle, target plane and collision".into());
         }
         if matches!(label, "solo-title" | "solo-roam") {
             // Gold masthead and highlight on opposite buttons, in both eyes.
@@ -941,6 +1051,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             && !label.starts_with("crosswind-")
             && !label.starts_with("punch-")
             && label != "melee-fang"
+            && !label.starts_with("aim-")
             && !label.starts_with("comfort")
             && !label.starts_with("defense-")
             && !label.starts_with("combo-")
@@ -1778,6 +1889,34 @@ fn crosswind_entry_and_cancel() {
 }
 
 #[test]
+fn aim_range_dpad_cycles_once_and_stays_out_of_combat() {
+    use host::input::XrButton::*;
+    let mut b = Basin::free_roam().unwrap();
+    let mut pair = synthetic();
+    for h in &mut pair.input.hands {
+        h.active = true;
+        h.tracked = true;
+    }
+    let mut step = |b: &mut Basin, buttons| {
+        pair.input.hands[0].buttons = buttons;
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 11_111_111);
+        b.frames(&pair, false).unwrap();
+        b.player.combat.range.distance
+    };
+    assert_eq!(step(&mut b, 0), 0);
+    for distance in [5, 10, 25, 50, 0] {
+        assert_eq!(step(&mut b, DpadRight.bit()), distance);
+        assert_eq!(step(&mut b, DpadRight.bit()), distance);
+        step(&mut b, 0);
+    }
+    assert_eq!(step(&mut b, DpadLeft.bit()), 50);
+    b.player.combat.start(&b.player.body);
+    step(&mut b, 0);
+    assert_eq!(step(&mut b, DpadRight.bit()), 0);
+    assert_eq!(b.menu.aiming.distance(), 50);
+}
+
+#[test]
 fn frame_dpad_navigates_without_leaking_into_play() {
     use host::input::XrButton::*;
     let mut basin = Basin::new().unwrap();
@@ -1815,6 +1954,9 @@ fn frame_dpad_navigates_without_leaking_into_play() {
     tap(&mut basin, DpadRight.bit(), 0);
     assert!(basin.menu.comfort.smooth());
     tap(&mut basin, DpadUp.bit(), 0);
+    tap(&mut basin, DpadLeft.bit(), 0);
+    assert!(!basin.menu.aiming.holo());
+    tap(&mut basin, DpadUp.bit(), 0);
     let original = basin.menu.quality;
     tap(&mut basin, DpadDown.bit(), 0);
     tap(&mut basin, DpadLeft.bit(), 0);
@@ -1823,6 +1965,7 @@ fn frame_dpad_navigates_without_leaking_into_play() {
     assert_eq!(basin.menu.quality, original);
     assert_eq!(basin.menu.bindings, bindings);
     assert!(!basin.menu.comfort.smooth());
+    assert!(basin.menu.aiming.holo());
     tap(&mut basin, DpadUp.bit(), 0);
     tap(&mut basin, DpadLeft.bit(), 0);
     assert_eq!(row(&basin), 0);

@@ -1,3 +1,4 @@
+mod aim;
 mod audio;
 mod combat;
 mod controls;
@@ -135,6 +136,25 @@ impl Basin {
             }
         }
         self.player.comfort = self.menu.comfort;
+        if !was_open && !self.pause.open && !self.player.combat.started {
+            if let Some([dir, 0]) = controls::direction(&input) {
+                self.menu.aiming.change(5, i32::from(dir));
+            }
+        }
+        if !self.menu.open {
+            self.player.combat.aiming = self.menu.aiming;
+            let distance = if self.player.combat.started {
+                0
+            } else {
+                self.menu.aiming.distance()
+            };
+            if self.player.combat.range.distance != distance {
+                self.player.combat.range = aim::Range {
+                    distance,
+                    last: None,
+                };
+            }
+        }
         self.player.disable_melee = !self.menu.motion.melee;
         self.player
             .smoothing(self.menu.motion.smooth, pair.period.as_nanos());
