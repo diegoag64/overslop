@@ -8,7 +8,7 @@ const DISTANT: &[u8] = include_bytes!("../../assets/crosswind-far.bin");
 const LIGHT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/crosswind-shade"));
 
 pub(super) struct Part {
-    batch: Batch,
+    pub(super) batch: Batch,
     fade: Option<(Batch, f32)>,
     distant: Option<(Batch, f32)>,
     sites: Vec<Item>,
@@ -223,6 +223,15 @@ impl Ink {
         let eye = s.eye();
         self.screens.harbor(&s, aspect, sweep);
         let distance = [0.55, 1., f32::INFINITY][s.prefs.detail as usize];
+        #[cfg(studio_preview)]
+        let winter = (self.winter.enabled && self.arena.is_none()).then_some(&art.winter);
+        // The preview otherwise pins the highest detail, which disables far meshes.
+        #[cfg(studio_preview)]
+        let distance = if winter.is_some() {
+            distance.min(1.)
+        } else {
+            distance
+        };
         // The basin buckets are empty in Crosswind. Reuse one to gather
         // a distant batch without a sort, a second scan or a per-frame Vec.
         let far = &mut sorted[0];
@@ -260,12 +269,33 @@ impl Ink {
                 }
                 items.push(site);
             }
+            #[cfg(studio_preview)]
+            let first = batches.len();
             append(batches, paint, start, items.len());
             if let Some((batch, _)) = &part.distant {
                 let start = items.len();
                 items.append(far);
                 append(batches, batch, start, items.len());
             }
+            #[cfg(studio_preview)]
+            if let Some(winter) = winter {
+                // Keep the same occlusion, geometry and close-camera fade decisions.
+                for batch in &mut batches[first..] {
+                    batch.pipeline = if batch.pipeline == part.batch.pipeline {
+                        winter.solid
+                    } else {
+                        winter.detail
+                    };
+                }
+                if part.batch.geometry == winter.window {
+                    winter.windows(self.winter, items, batches, start);
+                }
+            }
+        }
+        #[cfg(studio_preview)]
+        if let Some(winter) = winter {
+            winter.draw(self.winter, items, batches, visible);
+            return;
         }
         let Some(view) = self.arena else {
             batches.push(art.sky.clone());

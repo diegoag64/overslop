@@ -120,6 +120,8 @@ struct Scene {
     team: Option<Team>,
     opening: bool,
     preview: bool,
+    #[cfg(studio_preview)]
+    winter: studio::Winter,
     pixels: [u32; 2],
     picture: Picture,
 }
@@ -232,6 +234,8 @@ impl Game for TheGame {
             team,
             run: *w.resource::<State>(),
             preview: false,
+            #[cfg(studio_preview)]
+            winter: Default::default(),
             opening: arena.is_none() && w.before(Tick(1)),
             pixels,
             picture,
