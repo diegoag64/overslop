@@ -149,8 +149,8 @@ impl Art {
     ) {
         // Both near and distant instances share the original pose and pattern.
         for site in &mut items[start..] {
-            site.0[8] = if lit(*site, w) { 2. } else { 1. };
-            site.0[9] = w.cover;
+            // Fractional cover shares the window marker. params.y carries tint.
+            site.0[8] = (if lit(*site, w) { 2. } else { 1. }) + w.cover * 0.5;
         }
         if w.cover > 0. {
             append(batches, &self.sill, start, items.len());

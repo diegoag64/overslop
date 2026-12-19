@@ -6,13 +6,35 @@ struct WinterLook {
 }
 @group(1) @binding(22) var<storage,read> winter: WinterLook;
 
+// Shared by daylight and winter. Only edited batches carry full rotations.
+fn quayOffset(t:Item,p:vec3f)->vec3f {
+    if t.params.w==0. { return vec3f(rotate(p.xy,t.at.w),p.z)*t.size.x; }
+    let q=vec3f(t.at.w,t.size.w,t.params.z);
+    let scaled=p*t.size.xyz;
+    return scaled+2.*cross(q,cross(q,scaled)+(t.params.w-2.)*scaled);
+}
+fn quayPlace(t:Item,p:vec3f,paint:f32)->vec4f {
+    return vec4f(quayOffset(t,p)+t.at.xyz,select(paint,t.params.y-1.,t.params.y>0.));
+}
+
+@vertex fn draftVertex(@location(0) index:u32, @builtin(instance_index) instance:u32)->QuayOut {
+    let t=atlas[exact_record(instance).word0];
+    let face=atlas[u32(t.params.x)+index/3u];
+    let corner=index%3u;
+    let v=select(select(face.at,face.size,corner==1u),face.params,corner==2u);
+    let placed=quayPlace(t,v.xyz,v.w);
+    return QuayOut(clip(camera(placed.xyz)),placed.xyz,v.xyz,unpack(placed.w),0u);
+}
+
 @vertex fn winterVertex(v:QuayIn)->QuayOut {
     var o=quayVertex(v);
     let item=atlas[exact_record(v.instance).word0];
     // Preserve the packed finish and fade. Mark the whole window, including its frame.
     o.kind |= u32(item.params.x)<<16u;
     if (o.kind&255u)==28u {
-        o.world.z-=item.size.x*(1.-item.params.y)*max(0.,o.local.z-.06);
+        let cover=2.*fract(item.params.x);
+        o.world-=quayOffset(item,vec3f(0.,0.,(1.-cover)*max(0.,o.local.z-.06)));
+        o.rgb=unpack(f32(v.paint));
         o.clip=clip(camera(o.world));
     }
     return o;
