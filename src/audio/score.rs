@@ -1,7 +1,7 @@
 //! Cold Start. Three stereo phrases share a 150 BPM grid. Keep even the silent
 //! parts running so entering a boss fight or linking a move never resets a beat.
 use crate::State;
-use exact_game_audio::{Audio, Samples, Source};
+use exact_game_audio::Samples;
 
 const PARTS: [&str; 3] = ["score.rhythm", "score.motion", "score.crown"];
 const RATE: usize = 12_000;
@@ -36,13 +36,10 @@ fn phrase(data: &mut &[i16]) -> Samples {
     Samples::stereo(RATE as u32, pcm)
 }
 
-pub(super) fn register(mut bank: Audio) -> Audio {
+pub(super) fn samples() -> [(&'static str, Samples); 3] {
     let words: Vec<_> = super::unpack_words(SCORE).collect();
     let mut data = words.as_slice();
-    for name in PARTS {
-        bank = bank.sound(name, Source::Samples(phrase(&mut data)));
-    }
-    bank
+    PARTS.map(|name| (name, phrase(&mut data)))
 }
 
 pub(super) fn parts(s: &State) -> [(&'static str, f32); 3] {
@@ -51,7 +48,7 @@ pub(super) fn parts(s: &State) -> [(&'static str, f32); 3] {
     std::array::from_fn(|i| (PARTS[i], levels[i]))
 }
 
-fn gains(s: &State) -> [f32; 3] {
+pub(crate) fn gains(s: &State) -> [f32; 3] {
     if s.health == 0 || s.paused || s.gate != 0 {
         return [0.; 3];
     }

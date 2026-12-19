@@ -76,8 +76,17 @@ pub(crate) fn fill(
     out: &mut Vec<Item>,
     visible: &impl Fn(Item, f32) -> bool,
 ) {
-    let p = s.eye();
-    let reach = [115., 164., 201.][s.prefs.detail as usize];
+    fill_at(s.eye(), s.prefs.detail, time, out, visible);
+}
+
+pub(super) fn fill_at(
+    p: [f32; 3],
+    detail: u8,
+    time: f32,
+    out: &mut Vec<Item>,
+    visible: &impl Fn(Item, f32) -> bool,
+) {
+    let reach = [115., 164., 201.][detail as usize];
     for (i, route) in ROUTES.iter().enumerate() {
         let [x, y, _, rx, ry] = route.map(f32::from);
         let r = rx.max(ry) + reach + 1.;

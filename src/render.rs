@@ -2,16 +2,27 @@
 mod air;
 mod cadence;
 mod cast;
+#[cfg(feature = "vr")]
+pub use cast::enemy_palette;
+#[cfg(feature = "vr")]
+pub use rig::{gloves, starter};
 mod contact;
 mod coop_camera;
 mod courier;
 mod coverage;
 mod fall;
 mod festival;
+#[cfg(feature = "vr")]
+pub(crate) use festival::harbor_maps;
 pub(crate) use festival::pigment;
+#[cfg(feature = "vr")]
+pub use festival::{courier_pose, harbor, harbor_pickups};
 mod materials;
+#[cfg(feature = "vr")]
+pub(crate) use materials::reduce as vr_mips;
 mod occlusion;
-mod reactions;
+pub(crate) mod prints;
+pub(crate) mod reactions;
 mod rig;
 mod signs;
 mod visibility;
@@ -84,11 +95,15 @@ impl Item {
         let [x, y, z, yaw, w, d, h, id, ..] = self.0;
         (id as usize, [x, y, z], [w, d, h], yaw)
     }
+    #[cfg(feature = "vr")]
+    pub(crate) fn vr_coverage(self) -> f32 {
+        1. + self.0[11]
+    }
     pub(crate) fn coverage(mut self, alpha: f32) -> Self {
         self.0[11] = alpha.clamp(0., 1.) - 1.;
         self
     }
-    #[cfg(any(test, all(studio_preview, not(target_arch = "wasm32"))))]
+    #[cfg(any(test, feature = "vr", all(studio_preview, not(target_arch = "wasm32"))))]
     pub(crate) fn style(self) -> f32 {
         self.0[8]
     }
@@ -115,6 +130,10 @@ impl Item {
         style: f32,
     ) -> Self {
         Self([x, y, z, a, w, d, h, id as f32, style, 0., 0., 0.])
+    }
+    #[cfg(feature = "vr")]
+    pub(crate) fn vr_sprite(self) -> [f32; 8] {
+        self.0[..8].try_into().unwrap()
     }
     pub(crate) fn ui(
         x: f32,
@@ -177,7 +196,7 @@ pub(crate) fn text(items: &mut Vec<Item>, mut x: f32, y: f32, size: f32, c: u32,
 }
 // Keep the reticle, world-space labels and frustum on the same lens. The
 // short zoom on a knockout never changes the player's aim or simulation.
-fn momentum(s: &State) -> [f32; 4] {
+pub(crate) fn momentum(s: &State) -> [f32; 4] {
     use crate::{arena::ease, drive::DURATION};
     let remaining = s.drive.active as f32;
     let onset = ease(DURATION as f32 - remaining, 0., 5.);
@@ -464,6 +483,7 @@ impl Producer for Ink {
             include_str!("reef.wgsl"),
             include_str!("light.wgsl"),
             include_str!("water.wgsl"),
+            include_str!("particles.wgsl"),
             include_str!("abilities.wgsl"),
             include_str!("titan.wgsl"),
             include_str!("creatures.wgsl"),
@@ -471,6 +491,7 @@ impl Producer for Ink {
             include_str!("court.wgsl"),
             include_str!("ink.wgsl"),
             include_str!("plants.wgsl"),
+            include_str!("atmosphere.wgsl"),
             include_str!("air.wgsl"),
             include_str!("chart.wgsl"),
             include_str!("effects.wgsl"),
@@ -1101,92 +1122,11 @@ impl Ink {
         batches.push(art.sky.clone());
         let start = items.len();
         items.extend_from_slice(&self.cast.shadows);
-        for id in [
-            14, 22, 24, 45, 47, 51, 71, 72, 73, 75, 76, 77, 78, 79, 81, 82, 83, 84, 87, 90, 91, 92,
-            93, 98, 59, 130, 131,
-        ] {
+        for &id in prints::PROPS {
             for t in &sorted[id] {
-                let [x, y] = [t.0[0], t.0[1]];
-                if s.prefs.shadows == 0 || s.distance([x, y]) > 65. {
-                    continue;
+                if s.prefs.shadows != 0 && s.distance([t.0[0], t.0[1]]) <= 65. {
+                    prints::stamp(id, t, items);
                 }
-                if matches!(id, 59 | 130 | 131) {
-                    // One print per assembly. The fragment coordinates carry
-                    // all feet, including the separate stays on a weather mast.
-                    let (w, d, shape) = match id {
-                        59 => (2.56, 1.96, 10.),
-                        131 => (4.56, 2.64, 11.),
-                        _ => (3.38, 3.38, 4.),
-                    };
-                    let mut z = t.0[2];
-                    let mut slope = [0.; 2];
-                    if id == 59 && z < world::ground(x, y) {
-                        z = world::ground(x, y);
-                        slope = [
-                            world::ground(x + 0.5, y) - world::ground(x - 0.5, y),
-                            world::ground(x, y + 0.5) - world::ground(x, y - 0.5),
-                        ];
-                    }
-                    items.push(
-                        Item::place(
-                            30,
-                            [x, y, z + 0.025],
-                            [w * t.0[4], d * t.0[5], 1.],
-                            t.0[3],
-                            shape,
-                        )
-                        .slope(slope[0], slope[1]),
-                    );
-                    continue;
-                }
-                let k = match id {
-                    22 | 45 | 90..=93 => 4.,
-                    71 | 77 | 82 => 9.,
-                    72 | 75 | 76 | 79 | 81 | 87 | 98 => 5.1,
-                    73 | 78 | 83 | 84 => 3.45,
-                    47 | 51 => 2.4,
-                    24 => 1.6,
-                    14 => 2.,
-                    _ => 1.1,
-                } * t.0[4];
-                if (71..=87).contains(&id) || id == 98 {
-                    // A plinth can sit above a deck, a roof or a reservoir.
-                    // Pin the shadow to the actual foot, never the valley below.
-                    let base = t.0[2];
-                    let z = world::water(x, y)
-                        .filter(|h| (*h - base).abs() < 0.16)
-                        .unwrap_or(base);
-                    items.push(Item::place(
-                        30,
-                        [x, y, z + 0.039],
-                        [k, k * 0.76, 1.],
-                        t.0[3],
-                        4.,
-                    ));
-                    continue;
-                }
-                if matches!(id, 45 | 90..=93) {
-                    let (u, v) = (x + 0.64 * k, y + 0.47 * k);
-                    let slope_x = (world::ground(u + 1., v) - world::ground(u - 1., v)) * 0.5;
-                    let slope_y = (world::ground(u, v + 1.) - world::ground(u, v - 1.)) * 0.5;
-                    items.push(
-                        Item::place(
-                            30,
-                            [u, v, world::ground(u, v) + 0.043],
-                            [1.54 * k, 1.32 * k, 1.],
-                            0.,
-                            9.,
-                        )
-                        .slope(slope_x, slope_y),
-                    );
-                }
-                let (floor, [sx, sy]) = if matches!(id, 24 | 51) {
-                    (world::ground(x, y), t.grade())
-                } else {
-                    (world::floor(x, y), [0.; 2])
-                };
-                items
-                    .push(Item::place(30, [x, y, floor + 0.035], [k, k, 1.], 0., 4.).slope(sx, sy));
             }
         }
         append(batches, &art.shade, start, items.len());

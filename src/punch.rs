@@ -7,7 +7,37 @@ pub(crate) const CONTACT: u8 = 9;
 pub(crate) const END: u8 = 24;
 const BUFFER: u8 = 8;
 const REACH: f32 = 2.1;
-const DAMAGE: u32 = 42;
+pub(crate) const DAMAGE: u32 = 42;
+
+/// World-space segment from the start of a tracked left-hand jab.
+#[derive(Clone, Copy)]
+pub struct Strike {
+    pub origin: Vec3,
+    pub dir: Vec3,
+    pub reach: f32,
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "vr"),
+    allow(dead_code, reason = "Only the VR client draws separate punch feedback")
+)]
+pub struct Contact {
+    pub pos: [f32; 3],
+    pub taken: u32,
+    pub ko: bool,
+}
+
+#[cfg(feature = "vr")]
+impl Strike {
+    pub fn new(eye: Vec3, origin: Vec3, dir: Vec3) -> Self {
+        Self {
+            origin,
+            dir: dir.normalize_or_zero(),
+            reach: (REACH - (origin - eye).length()).max(0.),
+        }
+    }
+}
 
 impl State {
     /// Movement and casts have first claim on the left hand. Buffer a tap
@@ -42,9 +72,29 @@ impl State {
     fn knock(&mut self) {
         let [x, y, z] = self.eye();
         let [dx, dy, dz] = self.direction();
-        let origin = Vec3::new(x, y, z);
-        let aim = Vec3::new(dx, dy, dz);
-        let mut best = REACH;
+        self.knock_from(Vec3::new(x, y, z), Vec3::new(dx, dy, dz), REACH);
+    }
+
+    #[cfg(feature = "vr")]
+    pub fn hand_free(&self) -> bool {
+        self.body.tether.is_none()
+            && self.body.reach == 0
+            && self.body.brace().is_none()
+            && !powers::casting(self)
+    }
+
+    #[cfg(feature = "vr")]
+    pub fn tracked_punch(&mut self, eye: [f32; 3], strike: Strike) -> Option<Contact> {
+        let p = strike.origin;
+        if !self.hand_free() || !world::clear(eye, [p.x, p.y, p.z]) {
+            return None;
+        }
+        self.knock_from(p, strike.dir, strike.reach)
+    }
+
+    fn knock_from(&mut self, origin: Vec3, aim: Vec3, reach: f32) -> Option<Contact> {
+        let (x, y, z, dz) = (origin.x, origin.y, origin.z, aim.z);
+        let mut best = reach;
         let mut target = None;
         for (i, b) in self.horde.bots.iter().enumerate() {
             if b.hp == 0 {
@@ -68,7 +118,7 @@ impl State {
             let distance = point.length();
             let mark = origin + flat * (side.max(0.65).min(d) / d.max(0.001)) + Vec3::Z * (at - z);
             let pos = [mark.x, mark.y, mark.z];
-            if distance <= best && world::clear(self.eye(), [b.x, b.y, at]) {
+            if distance <= best && world::clear([x, y, z], [b.x, b.y, at]) {
                 best = distance;
                 target = Some((i, pos));
             }
@@ -78,11 +128,14 @@ impl State {
             let taken = b.hp.min(DAMAGE);
             b.hp -= taken;
             b.flash = 6;
+            let ko = b.hp == 0;
             self.hit_age = 0;
             // Hit markers and kill rewards are shared. Accuracy records
             // still count only attacks from the equipped item.
             self.effect(pos, 1, taken).element = 0;
+            return Some(Contact { pos, taken, ko });
         }
+        None
     }
 }
 

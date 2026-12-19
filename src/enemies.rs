@@ -5,6 +5,8 @@ mod gait;
 #[cfg(test)]
 mod route_tests;
 pub(crate) use boss::{draw_attacks, draw_strike, warning};
+#[cfg(feature = "vr")]
+pub(crate) use boss::strike_at;
 
 use crate::world;
 use exact_game_core::{

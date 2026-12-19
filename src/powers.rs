@@ -70,10 +70,11 @@ impl Cast {
         base * (4 + self.tier) / 5
     }
 
-    fn fly(&mut self, s: &State) {
+    fn fly(&mut self, s: &State, launch: Option<([f32; 3], [f32; 3])>) {
         if self.age == RELEASE {
-            self.center = xyz(s.eye());
-            self.velocity = xyz(s.direction()) * 0.68 + Vec3::Z * 0.036;
+            let (origin, direction) = launch.unwrap_or_else(|| (s.eye(), s.direction()));
+            self.center = xyz(origin);
+            self.velocity = xyz(direction) * 0.68 + Vec3::Z * 0.036;
         }
         let mut next = self.center + self.velocity;
         self.velocity.z -= FALL;
@@ -234,6 +235,9 @@ impl Cast {
 }
 
 pub(crate) fn tick(s: &mut State, pressed: bool) {
+    tick_from(s, pressed, None);
+}
+pub(crate) fn tick_from(s: &mut State, pressed: bool, launch: Option<([f32; 3], [f32; 3])>) {
     s.deploy = s.deploy.saturating_sub(1);
     if pressed && s.deploy == 0 && s.power != 0 {
         s.deploy = cooldown(s);
@@ -257,7 +261,9 @@ pub(crate) fn tick(s: &mut State, pressed: bool) {
     if c.impact > 0 {
         c.impact += 1;
     } else if c.age >= RELEASE {
-        c.fly(s);
+        c.fly(s, launch);
+    } else if let Some((at, _)) = launch {
+        c.center = xyz(at);
     }
     if c.impact > 0 {
         c.field(s);

@@ -259,6 +259,16 @@ fn predict(m: &mut Match, i: usize, c: Controls) {
 }
 
 impl Fighter {
+    #[cfg(feature = "vr")]
+    pub fn vr_runner(self) -> Runner {
+        let mut r = self.runner();
+        // Match reload counts down, the weapon rig counts up.
+        if self.reload > 0 {
+            r.reload = 1 + (if self.alt { 92 } else { 104 }) - self.reload as u32;
+        }
+        r
+    }
+
     pub(crate) fn runner(self) -> Runner {
         let p = self.pawn;
         let mut r = Runner::default();
@@ -296,6 +306,80 @@ impl Fighter {
         r.hurt = self.hurt.into();
         r.reload = self.reload.into();
         r
+    }
+}
+
+#[cfg(feature = "vr")]
+#[derive(Default)]
+pub struct PracticeInput {
+    pub movement: [f32; 2],
+    pub yaw: f32,
+    pub sprint: bool,
+    pub jump: bool,
+    pub slide: bool,
+    pub dash: bool,
+    pub cycle: bool,
+    pub reload: bool,
+    pub fire: Option<(exact_game_core::math::Vec3, exact_game_core::math::Vec3)>,
+    pub grapple: Option<(exact_game_core::math::Vec3, exact_game_core::math::Vec3)>,
+    pub attach: bool,
+    pub punch: Option<crate::punch::Strike>,
+}
+
+#[cfg(feature = "vr")]
+impl Session {
+    pub fn practice_tick(&mut self, input: PracticeInput) -> Option<crate::punch::Contact> {
+        assert!(self.local() && self.slot == 0);
+        let m = &mut self.live;
+        if m.winner.is_some() {
+            return None;
+        }
+        let mut pad = crate::controls::Pad::default();
+        pad.movement = input.movement;
+        let mut c = pad.pack();
+        let me = &mut m.players[0];
+        me.pawn.yaw = input.yaw;
+        let eye = me.pawn.eye();
+        let barrel = input.fire.filter(|(pos, _)| super::map::clear(eye, *pos));
+        if barrel.is_some() {
+            c.held |= button("fire");
+        }
+        if input.sprint {
+            c.held |= button("sprint");
+        }
+        for (pressed, name) in [
+            (input.jump, "jump"),
+            (input.slide, "slide"),
+            (input.dash, "dodge"),
+            (input.cycle, "cycle"),
+            (input.reload, "reload"),
+        ] {
+            if pressed {
+                c.pressed |= button(name);
+            }
+        }
+        if let Some((from, dir)) = input.grapple {
+            c.held |= button("grapple");
+            if input.attach
+                && me.active()
+                && m.tick >= COUNTDOWN
+                && me.pawn.reel <= 1
+                && super::map::clear(eye, from)
+            {
+                me.pawn.hook = super::map::hook(from, dir);
+            }
+        }
+        let controls = std::array::from_fn(|i| {
+            if i == 0 {
+                c
+            } else {
+                self.pilots[i].input_at(m, i, self.difficulty)
+            }
+        });
+        let punch = input
+            .punch
+            .filter(|_| m.players[0].active() && input.grapple.is_none());
+        m.resolve(controls, [None; MAX], barrel, punch)
     }
 }
 

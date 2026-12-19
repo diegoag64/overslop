@@ -1,0 +1,10 @@
+[package]
+name = "basin-bake"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+exact-gpu-device = { path = "../../engine/gpu/device" }
+exact-gpu-manifest = { path = "../../engine/gpu/manifest" }
+exact-gpu-bake = { path = "../../engine/gpu/bake", features = ["vulkan"] }

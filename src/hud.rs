@@ -11,6 +11,8 @@ use std::f32::consts::TAU;
 
 mod match_hud;
 pub(crate) use match_hud::{arena, arena_panels, arena_pins};
+#[cfg(feature = "vr")]
+pub use match_hud::{arena_overlay, visible_head};
 mod boss;
 mod buddy;
 mod defense;
@@ -18,6 +20,8 @@ mod illustration;
 #[path = "map.rs"]
 mod map;
 mod market;
+#[cfg(feature = "vr")]
+pub(crate) mod pause;
 mod preferences;
 mod threat;
 #[cfg(feature = "handheld")]
@@ -25,6 +29,8 @@ pub(crate) mod touch;
 pub(crate) const RETRY_DELAY: u32 = 49;
 const TOUCH: bool = cfg!(feature = "handheld");
 pub(crate) use market::shop_hit;
+#[cfg(feature = "vr")]
+pub use market::shop_step;
 
 const INK: u32 = 0x080F1C;
 const NAVY: u32 = 0x132337;
@@ -225,6 +231,48 @@ impl Slab {
     }
 }
 
+#[cfg(feature = "vr")]
+pub fn vr_wrist(s: &State, tactical: bool) -> impl Iterator<Item = [f32; 8]> {
+    // Keep the short one- and two-cell defense rows centered over the
+    // original 324 × 35 combo meter on the tracked launcher.
+    let mut items = Vec::with_capacity(88);
+    let mut hud = Hud {
+        team: None,
+        items: &mut items,
+        scale: 1.,
+        origin: [-47. - 162., -17.5],
+        w: 1280.,
+        h: 900.,
+    };
+    hud.overslop(s, 0.);
+    hud.defense_strip(s, -33., Some(47. + 162.));
+    if tactical {
+        // The round and credits panel occupies the middle 208 units.
+        hud.slab(47., 45., 54., 32., GOLD);
+        hud.centered(74., 51., 18., INK, "TAC");
+    }
+    items.into_iter().map(Item::vr_sprite)
+}
+
+#[cfg(feature = "vr")]
+pub(crate) fn vr_overlay(s: &State, dpad: bool) -> Vec<[f32; 8]> {
+    let mut items = Vec::with_capacity(if s.choosing { 1200 } else { 100 });
+    let mut hud = Hud {
+        team: None,
+        items: &mut items,
+        scale: 1.,
+        origin: [0.; 2],
+        w: 1280.,
+        h: 900.,
+    };
+    if s.choosing {
+        hud.market_sheet(s, dpad);
+    } else {
+        hud.boss_warning(s, &s.horde.bots[0], 292.);
+    }
+    items.into_iter().map(Item::vr_sprite).collect()
+}
+
 struct Hud<'a> {
     team: Option<&'a crate::Team>,
     items: &'a mut Vec<Item>,
@@ -413,25 +461,28 @@ impl Hud<'_> {
             );
         }
         if let Some(bot) = boss {
-            let x = self.w * 0.5;
-            let (w, y, top) = boss_rows(self.w, panel_w);
-            self.titan_bar(s, bot, w, y, panel_w);
-            if let Some((attack, counter)) = crate::enemies::warning(s) {
-                let p = s.body;
-                // A countdown means the player's position is in the actual
-                // damage footprint. Moving out of it clears the clock.
-                let danger = s.horde.danger([p.x, p.y, p.z]);
-                let tint = if danger.is_some() { RED } else { GOLD };
-                let heading = if let Some((ticks, _)) = danger {
-                    let t = ticks.div_ceil(6);
-                    format!("{attack}    /    {}.{}S", t / 10, t % 10)
-                } else {
-                    attack.to_owned()
-                };
-                self.panel([x - 188., top, 376., 67.], Some((9., tint)));
-                self.fit(x, top + 8., 20., 334., tint, &heading);
-                self.fit(x, top + 35., 22., 334., WHITE, counter);
-            }
+            self.boss_warning(s, bot, panel_w);
+        }
+    }
+    fn boss_warning(&mut self, s: &State, bot: &crate::enemies::Bot, panel_w: f32) {
+        let x = self.w * 0.5;
+        let (w, y, top) = boss_rows(self.w, panel_w);
+        self.titan_bar(s, bot, w, y, panel_w);
+        if let Some((attack, counter)) = crate::enemies::warning(s) {
+            let p = s.body;
+            // A countdown means the player's position is in the actual
+            // damage footprint. Moving out of it clears the clock.
+            let danger = s.horde.danger([p.x, p.y, p.z]);
+            let tint = if danger.is_some() { RED } else { GOLD };
+            let heading = if let Some((ticks, _)) = danger {
+                let t = ticks.div_ceil(6);
+                format!("{attack}    /    {}.{}S", t / 10, t % 10)
+            } else {
+                attack.to_owned()
+            };
+            self.panel([x - 188., top, 376., 67.], Some((9., tint)));
+            self.fit(x, top + 8., 20., 334., tint, &heading);
+            self.fit(x, top + 35., 22., 334., WHITE, counter);
         }
     }
 
@@ -601,7 +652,7 @@ impl Hud<'_> {
             5,
         );
         self.overslop(s, y - 64.);
-        self.defense_strip(s, y - 94.);
+        self.defense_strip(s, y - 94., None);
         let ready = 1. - p.dodge_cooldown as f32 / 42.;
         self.meter([165., y + 40., 73., 9.], ready, CYAN, 1);
         self.label(
@@ -811,8 +862,13 @@ impl Hud<'_> {
     }
 
     fn ending(&mut self, s: &State) {
-        use crate::arena::ease;
         let t = s.hurt as f32 - crate::sim::FALL_IMPACT as f32;
+        self.ending_at(s, t, true);
+    }
+
+    // The tracked sheet shares the reveal and stats, with its own two buttons.
+    fn ending_at(&mut self, s: &State, t: f32, keyboard_prompt: bool) {
+        use crate::arena::ease;
         if t < 0. {
             return;
         }
@@ -876,7 +932,7 @@ impl Hud<'_> {
             self.fit(cx, top + 29., 43., w - 40., WHITE, value);
         }
         let reveal = RETRY_DELAY as f32;
-        if t >= reveal {
+        if keyboard_prompt && t >= reveal {
             let top = y + 166. + (1. - ease(t, reveal, reveal + 14.)) * 18. * motion;
             let prompt = if let Some(team) = self.team {
                 let spacing = 226_f32.min((self.w - 64.) / team.count as f32);

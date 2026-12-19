@@ -15,6 +15,8 @@ mod grapple;
 pub mod handheld;
 mod hud;
 mod landscape;
+#[cfg(feature = "vr")]
+pub use landscape::vr;
 mod meadow;
 pub mod motion;
 pub mod online;
