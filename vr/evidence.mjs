@@ -118,6 +118,7 @@ add("PCVR spectator", [
 ].join("\n\n"), spectator);
 
 const groups = [
+  ["Weapon wheel and physical reloads", "gear-wheel gear-locked gear-eject gear-carry gear-seat", "The wheel highlights Solar Flare in Free Roam and shows it locked in a new run. The Arc Comet ejects a spent cell, the support hand carries a spare and the receiver cycles after insertion."],
   ["Aiming and range", "aim-settings aim-yellowjacket aim-comet aim-solar aim-prism aim-sidewinder aim-wildfire aim-breacher aim-left aim-laser aim-hit", "The right eye looks through each optic. The left-handed Comet uses the left eye. The final pair of poses shows a laser and a recorded hit on the 5 m plate."],
   ["Comfort", "comfort comfort-clear comfort-motion comfort-left", "The Comfort tab, the same forward movement with the vignette off and strong, then the left-hand weapon and right-hand launcher. Compare the unmasked spectator recording view."],
   ["Tactical sprint and defenses", "defense-ready defense-recovery defense-tactical defense-guard", "The wrist shows Mend and Failsafe before and after a hit. A double tap on Sprint activates the gold TAC indicator and advances Pacemaker. A dodge adds temporary guard to stored shield."],

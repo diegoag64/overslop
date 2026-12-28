@@ -1,5 +1,5 @@
 struct Bot { at:vec4f, state:vec4f, animation:vec4f, joints:array<vec4f,96> }
-struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,24>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105>, field:vec4f,titan:vec4f,sweep:vec4f,drive:vec4f,scene:vec4f,encounter:vec4f }
+struct View { clip: mat4x4f, eye: vec4f, gun: mat4x4f, combat:vec4f, bots:array<Bot,24>, options:vec4f, head:mat4x4f, offhand:mat4x4f, rig:array<vec4f,105>, field:vec4f,titan:vec4f,sweep:vec4f,drive:vec4f,scene:vec4f,encounter:vec4f,spent:vec4f }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var visibility:texture_2d<f32>;
 @group(0) @binding(2) var shade_map:texture_2d<f32>;
@@ -60,6 +60,28 @@ struct Paint {
         clip.z=clip.w*.99;
         return Paint(clip,vec3f(0.),point,vec2f(-6.,0.),point,point.xz*vec2f(.5,-.5)+.5,point);
     }
+    if size.w == -11. {
+        let part=paint>>24u;
+        var axes=mat3x3f(view.offhand[0].xyz,view.offhand[1].xyz,view.offhand[2].xyz);
+        var centre=view.offhand[3].xyz;
+        var p=point+select(vec3f(0.),1.1*edge,ink);
+        var n=unpack4x8snorm(face).xyz;
+        if part!=0u {
+            axes=mat3x3f(view.gun[0].xyz,view.gun[1].xyz,view.gun[2].xyz);
+            centre=view.gun[3].xyz-axes[1]*view.offhand[0].w-axes[2]*.050;
+            if part==3u {
+                let t=view.offhand[1].w;
+                if t>.42 {return Paint(vec4f(0.,0.,-1.,1.),vec3f(0.),point,vec2f(0.),point,vec2f(0.),point);}
+                let a= -view.spent.w+4.*t;
+                let world=view.spent.xyz+vec3f(rotate(p.xy,a)*.001,p.z*.001-.65*t-4.905*t*t);
+                return Paint(project(world-view.eye.xyz,1.),unpack4x8unorm(paint).xyz,world,
+                    vec2f(select(198.,-9.,ink),3.),vec3f(rotate(n.xy,a),n.z),vec2f(0.),point*.1);
+            }
+        }
+        let pos=centre+axes*(p*.001);
+        return Paint(view.clip*vec4f(pos,1.),unpack4x8unorm(paint).xyz,view.eye.xyz+toWorld(pos),
+            vec2f(select(198.,-9.,ink),f32(part)),toWorld(axes*n),vec2f(0.),point*.1);
+    }
     if size.w == -10. {
         let axes=mat3x3f(view.offhand[0].xyz,view.offhand[1].xyz,view.offhand[2].xyz);
         let part=paint>>24u;
@@ -99,6 +121,11 @@ struct Paint {
         let bone=transpose(mat3x3f(a.xyz,b.xyz,c.xyz));
         let kick=select(view.gun[0].w*smoothstep(-.05,.29,1.-view.gun[0].w),0.,left);
         let id=u32(view.gun[3].w);
+        // On these rigs joint one is the detachable magazine. The other
+        // weapons keep their pump or coil when the energy cell drops.
+        if !glove && view.offhand[0].w<0. && j==3u && (id==0u || id==1u || id==4u) {
+            return Paint(vec4f(0.,0.,-1.,1.),vec3f(0.),point,vec2f(0.),point,vec2f(0.),point);
+        }
         let reload=sin(view.gun[1].w*3.141593);
         let cut=select(0.,sin(view.gun[0].w*3.141593),id==6u);
         let angle=.23*reload-.94*cut;
@@ -201,6 +228,7 @@ fn damageInk(color:vec3f,ray:vec3f)->vec4f{
     if launcher && p.surface.y==2. {
         let status=view.offhand[0].w;
         rgb=select(vec3f(.17,.97,1.),vec3f(1.,.76,.12),status>1.5)*select(.48,1.,status>.5);
+        if status<0. {rgb=vec3f(.14,1.,.82);}
     }
     if view.field.w>0. {rgb=fieldLight(Painted(p.world,p.local*.01,vec3f(0.)),rgb);}
     return displayInk(p.world,rgb);

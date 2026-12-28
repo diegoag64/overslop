@@ -558,7 +558,7 @@ pub fn instances(
         let gun = &combat.arsenal;
         let holo = combat.aiming.holo();
         let laser = combat.aiming.laser();
-        if id != FANG && gun.reload() == 0 && (holo || laser != 0) {
+        if id != FANG && gun.reload() == 0 && view.magazine.is_none() && (holo || laser != 0) {
             let m = crate::aim::mount(id, holo);
             let (start, stop) = combat.sight(view);
             let (_, dir) = combat.barrel(view);
@@ -597,8 +597,19 @@ pub fn instances(
         }
         let label = if id == FANG {
             "MELEE".to_string()
+        } else if let Some(m) = view.magazine {
+            if m.carrying {
+                "INSERT"
+            } else if combat.aiming.reload() == crate::aim::Reload::Manual {
+                "GRIP HIP"
+            } else {
+                "REACH HIP"
+            }
+            .to_string()
         } else if gun.reload() > 0 {
             "RELOAD".to_string()
+        } else if gun.ammo() == 0 && combat.aiming.reload() == crate::aim::Reload::Manual {
+            "EJECT".to_string()
         } else {
             format!("{} / {}", gun.ammo(), combat.capacity())
         };
@@ -606,6 +617,11 @@ pub fn instances(
         out.push(315., ZERO, low, ZERO, ZERO);
         out.text(ZERO, low, NAMES[id], 316., 0.);
         out.text(ZERO, low, &label, 316., 1.);
+        if let Some(m) = view.magazine {
+            // Centre the insertion cue on the controller, below the
+            // actual receiver. The top of the cell reaches into the socket.
+            out.push(332., ZERO, f32::from(m.carrying), [m.socket, 0., 0.], ZERO);
+        }
     }
     let waypoint = view
         .waypoint
@@ -773,6 +789,30 @@ pub fn instances(
             let [start, end] = [a, b].map(|[x, y, z]| basin(x, y, z));
             out.line(start, end, 0.002, 0x38f6ff, 0.75);
         }
+    }
+    if let Some(wheel) = view.wheel {
+        let current = combat.arsenal.id();
+        let focus = wheel.hover.unwrap_or(current);
+        out.push(
+            330.,
+            ZERO,
+            wheel.hover.map_or(-1., |v| v as f32),
+            [wheel.owned as f32, current as f32, wheel.slots() as f32],
+            ZERO,
+        );
+        let hint = if wheel.hover.is_none() {
+            "R STICK"
+        } else if !wheel.contains(focus) {
+            "LOCKED"
+        } else if current == focus {
+            "EQUIPPED"
+        } else if combat.reload > 0 && !wheel.practice {
+            "RELOADING"
+        } else {
+            "RELEASE"
+        };
+        out.text(ZERO, 0., NAMES[focus], 331., 0.);
+        out.text(ZERO, 0., hint, 331., 1.);
     }
     assert!(
         out.0.len() <= CAPACITY * 44,

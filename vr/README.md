@@ -58,7 +58,9 @@ the motion vignette and the weapon hand. **Options → Controls** changes bindin
 | Right trigger in Build | Select the card, tab or button under the beam |
 | Right trigger | Fire along the barrel or sweep with Fang. Hold to repeat |
 | Right stick up / down | Next / previous weapon. Center the stick between selections |
-| Right stick click | Reload a partially used magazine |
+| Hold D-pad left | Open the weapon wheel. Choose with the right stick and release D-pad left |
+| Tap D-pad left | Quick swap in combat or move back one target distance in Free Roam |
+| Right stick click | Reload or eject the magazine, depending on the reload mode |
 | D-pad down | Pause during play. Move down in a menu |
 | View | Open the pause menu or return to play |
 
@@ -207,6 +209,7 @@ left stick or D-pad to adjust each row. **A** saves and **X** cancels.
   the front of the gun for extra stabilization. The launcher stows and
   the sight edge turns green. Move the hand away or pull the grapple
   trigger to release. Keep some space between the controllers.
+- **Reload** selects Arcade, Assisted or Manual. See [Physical reloading](#physical-reloading).
 
 In **Free Roam**, face down the road from the waterfall spawn. Tap D-pad
 Right to bring up a target at 5 m. Use Left and Right to cycle through
@@ -323,6 +326,15 @@ the moving attachment point.
 
 ## Weapons and reloads
 
+On Steam Frame, hold **D-pad Left** for 180 ms to open the wheel.
+Point the **right stick** at a weapon and release **D-pad Left** to equip it.
+Center the stick before releasing to cancel. Cyan marks your equipped weapon.
+Gold highlights your selection. Dimmed slots still need to be bought in Build.
+The wheel stays level where it opened and combat continues while you choose.
+Crosswind Practice shows only Yellowjacket on the left and Arc Comet on the right.
+Tap **D-pad Left** during combat to switch back to your previous weapon.
+In Free Roam a short tap still steps back one target distance.
+
 Flick the right stick up to cycle in the order below or down to go back.
 Both directions skip unowned weapons and wrap around. Each weapon keeps
 its own rounds when you switch.
@@ -339,10 +351,28 @@ its own rounds when you switch.
 | Yellowjacket | 24 | Rapid fire |
 
 The panel above the health strip shows your weapon and remaining rounds.
-Its edges turn red at a quarter magazine. Click the right stick to reload
-early or wait for an empty magazine to reload automatically. The cyan bar
-tracks the animation. Weapon changes and firing resume once it finishes.
-The left hand stays tracked throughout. There is no manual magazine grab.
+Its edges turn red at a quarter magazine. The cyan bar tracks the reload
+animation. Fang stays melee-only.
+
+### Physical reloading
+
+Choose **Options → Aim → Reload** and press **A** to save. The reload
+button follows your binding and defaults to a right stick click.
+
+- **Arcade** is the default. Tap reload early or let an empty gun reload automatically.
+- **Assisted** ejects automatically on empty. Tap reload for a partial magazine.
+  Reach to the hip on your free hand's side to pick up a spare automatically.
+- **Manual** requires a reload tap even when empty. Reach down and slightly
+  forward on your free hand's side. Squeeze and hold that controller's grip
+  near your hip to take the spare. Letting go early returns it to your belt.
+
+Lift the spare toward the ring under the weapon. Keep the controllers apart.
+The virtual cell extends above your hand and snaps into the receiver.
+Release your grip after the insertion pulse. The action finishes cycling
+before you can fire. Each ranged weapon uses this gesture, including those
+powered by energy cells. The belt and support hand swap sides in left-handed mode.
+Pulling the grapple trigger interrupts the gesture. After losing support tracking,
+release the grip and grab a fresh spare.
 
 Damage numbers show the health lost on each hit. Smoke, sparks and knockout
 bursts stay at the impact as you turn, move or swap guns. The weapon
@@ -437,7 +467,10 @@ The punch sequence checks a tracked jab during a reload, from 100 to 58 HP
 without firing. Motion tests cover 90 and 120 Hz traversal, tracking loss,
 slow reaches, repeat prevention and a Crosswind knockout.
 
-The same run renders all eight weapons and a Breacher reload. Input tests
+The same run renders all eight weapons and a Breacher reload. The gear
+sequence covers owned and locked wheel selections, a falling magazine,
+a tracked replacement and the Arc Comet after insertion. Both eyes must
+show the highlighted wedge and the illuminated replacement cell. Input tests
 cover held fire, reload timing and cues, retained ammunition, 90 and 120 Hz
 walking, snap turns and focus recovery.
 The combat checks cover firing after a turn, incoming damage, defeat and

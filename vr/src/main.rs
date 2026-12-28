@@ -137,8 +137,8 @@ impl Basin {
         }
         self.player.comfort = self.menu.comfort;
         if !was_open && !self.pause.open && !self.player.combat.started {
-            if let Some([dir, 0]) = controls::direction(&input) {
-                self.menu.aiming.change(5, i32::from(dir));
+            if let Some([1, 0]) = controls::direction(&input) {
+                self.menu.aiming.change(5, 1);
             }
         }
         if !self.menu.open {
@@ -207,8 +207,17 @@ impl Basin {
             }
             view
         } else {
-            self.player
-                .update(&input, pair.focused, pair.focus_epoch, now)
+            let v = self
+                .player
+                .update(&input, pair.focused, pair.focus_epoch, now);
+            if self.player.take_range_back() {
+                self.menu.aiming.change(5, -1);
+                self.player.combat.range = aim::Range {
+                    distance: self.menu.aiming.distance(),
+                    last: None,
+                };
+            }
+            v
         };
         view.waypoint = self.pause.waypoint();
         if self.menu.open

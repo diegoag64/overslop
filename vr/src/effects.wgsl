@@ -9,6 +9,27 @@ fn unpack(v:f32)->vec3f {return unpack4x8unorm(u32(v)).bgr;}
               @location(6) hull:u32)->Paint {
     let q=point.xz;
     let kind=size.w;
+    if kind==332. {
+        let gun=view.gun;
+        let centre=gun[3].xyz+gun[1].xyz*size.x-gun[2].xyz*.145;
+        let pos=centre+.041*(view.head[0].xyz*q.x+view.head[1].xyz*q.y);
+        return Paint(view.clip*vec4f(pos,1.),size.xyz,centre,vec2f(kind,at.w),params,q,centre);
+    }
+    if kind==330. || kind==331. {
+        let axes=view.offhand;
+        var uv=q;
+        var xy=q*.69;
+        if kind==331. {
+            let hint=size.z>.5;
+            xy=vec2f(0.,select(.040,-.045,hint))+(q*vec2f(24.,27.)+vec2f(size.y,0.))*select(.00136,.00103,hint);
+            let cell=vec2f(size.x%16.,floor(size.x/16.));
+            uv=(cell+q*vec2f(.49,-.49)+.5)/vec2f(16.,6.);
+        }
+        let centre=axes[3].xyz+axes[0].xyz*xy.x+axes[1].xyz*xy.y;
+        var clip=view.clip*vec4f(centre,1.);
+        clip.z=clip.w*.96;
+        return Paint(clip,size.xyz,centre,vec2f(kind,at.w),params,uv,centre);
+    }
     if kind==320. || kind==322. || kind==326. {
         let uv=q*vec2f(.5,-.5)+.5;
         var xy=at.xy+uv*at.zw;
@@ -281,6 +302,52 @@ fn radar(q:vec2f,destination:vec3f)->vec4f{
     let ink=vec3f(.049,.046,.108);
     let gold=vec3f(1.,.764,.117);
     var c=vec4f(p.color,1.);
+    if kind==332. {
+        let rim=abs(length(q)-.87);
+        let arrow=abs(q.y+.78*abs(q.x)-.20);
+        let edge=min(rim,max(arrow,abs(q.x)-.32));
+        if edge>.129 {discard;}
+        let accent=select(gold,vec3f(.08,1.,.76),t>.5);
+        return vec4f(select(ink,accent*accent,edge<.068),.94);
+    }
+    if kind==330. {
+        let r=length(q);
+        if r>1. {discard;}
+        let aqua=vec3f(.18,.98,.92);
+        let count=round(p.color.z);
+        let stepAngle=6.2831853/count;
+        let phase=select(0.,-1.5707963,count==2.);
+        let slot=round((atan2(q.x,q.y+.00001)-phase)/stepAngle);
+        let id=u32((slot+count)%count);
+        let selected=f32(id)==t;
+        let equipped=f32(id)==round(p.color.y);
+        let owned=(u32(round(p.color.x))&(1u<<id))!=0u;
+        let axis=vec2f(sin(slot*stepAngle+phase),cos(slot*stepAngle+phase));
+        let side=abs(dot(q,vec2f(axis.y,-axis.x)));
+        let gap=dot(q,axis)*sin(stepAngle*.5)-side*cos(stepAngle*.5);
+        let accent=select(select(vec3f(.25,.35,.47),aqua,equipped),gold,selected);
+        let pane=select(vec3f(.11,.18,.29),vec3f(.16,.25,.36),q.y>.04);
+        var rgb=select(ink,select(pane,gold,selected),owned);
+        if r<.41 {
+            rgb=select(ink,vec3f(.11,.16,.25),q.y>0.);
+            if abs(r-.38)<.009 {rgb=select(aqua,gold,t>=0.);}
+            if abs(q.y)<.003 && abs(q.x)<.21 {rgb=vec3f(.28,.36,.5);}
+        } else if gap<.012 || r>.979 {
+            rgb=ink;
+        } else if r>.938 || r<.44 || gap<.021 {
+            rgb=accent;
+        } else {
+            let icon=(q-axis*.682)*vec2f(2.12,-2.12)+.5;
+            if all(icon>vec2f(0.)) && all(icon<vec2f(1.)) {
+                let cell=vec2f(f32(id%4u),f32(id/4u));
+                let paint=textureSampleLevel(arsenalArt,linear_sampler,(cell+icon)/vec2f(4.,2.),0.);
+                rgb=mix(rgb,paint.rgb,paint.a*select(.30,1.,owned));
+            }
+            if equipped && abs(r-.905)<.014 && side<.11 {rgb=aqua;}
+            if !owned && abs(dot(q,axis)-.87)<.018 && side<.063 {rgb=vec3f(.67,.75,.82);}
+        }
+        return vec4f(rgb*rgb,1.);
+    }
     if kind==327. {
         let edge=select(max(abs(q.x),abs(q.y)),length(q),t>.5);
         if edge>1. {discard;}
@@ -350,7 +417,7 @@ fn radar(q:vec2f,destination:vec3f)->vec4f{
         c=vec4f(shade,(1.-u)*.33*smoothstep(0.,3.,t));
     }else if kind==303. {
         c=vec4f(strikePaint(q,round(p.color.y),round(p.color.z),t),1.);
-    }else if kind==304. || kind==310. || kind==314. || kind==316. || kind==324. {
+    }else if kind==304. || kind==310. || kind==314. || kind==316. || kind==324. || kind==331. {
         let mask=textureSampleLevel(letters,linear_sampler,q,0.).r;
         let width=clamp(fwidth(mask)*.55,.027,.14);
         let fill=smoothstep(.48-width,.48+width,mask);

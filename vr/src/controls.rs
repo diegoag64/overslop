@@ -18,6 +18,7 @@ pub fn direction(input: &XrInput) -> Option<[i8; 2]> {
 #[derive(Default)]
 pub struct Dpad {
     armed: Option<(u64, u32)>,
+    wheel: Option<(u64, u32)>,
 }
 impl Dpad {
     // Route each press once, even if the press itself changes the active page.
@@ -25,10 +26,18 @@ impl Dpad {
     pub fn route(&mut self, pair: &host::StereoFrame, in_menu: bool) -> XrInput {
         let mut input = pair.input;
         let dir = direction(&input);
+        let right = input.hands[1];
         let left = &mut input.hands[0];
         let tracked = pair.focused && input.head_tracked && left.active && left.tracked;
         let space = (pair.focus_epoch, input.recenters);
         let fresh = tracked && self.armed == Some(space);
+        let wheel = tracked
+            && right.active
+            && right.tracked
+            && !in_menu
+            && dir == Some([-1, 0])
+            && (fresh || self.wheel == Some(space));
+        self.wheel = wheel.then_some(space);
         self.armed = (tracked && dir.is_none()).then_some(space);
         if let Some([x, y]) = dir {
             if !fresh || !in_menu {
@@ -36,7 +45,9 @@ impl Dpad {
                     left.buttons &= !button.bit();
                 }
             }
-            if fresh {
+            if wheel {
+                left.buttons |= XrButton::DpadLeft.bit();
+            } else if fresh {
                 if in_menu {
                     left.stick = Vec2::new(x as f32, y as f32);
                 } else if y != 0 {

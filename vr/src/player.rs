@@ -1,4 +1,6 @@
+mod handling;
 mod melee;
+pub use handling::Wheel;
 mod practice;
 mod smoothing;
 use super::controls::{Controls, DODGE, JUMP, NEXT, PREV, RELOAD, SLIDE, SPRINT};
@@ -7,6 +9,7 @@ use rogue_shooter_exact::motion::{Cast, Control, Motion};
 
 #[derive(Default)]
 pub struct Player {
+    kit: handling::Handling,
     history: smoothing::History,
     aim: crate::aim::Tracking,
     jab: melee::Jab,
@@ -103,6 +106,8 @@ pub struct Hook {
 }
 #[derive(Clone, Copy)]
 pub struct View {
+    pub wheel: Option<Wheel>,
+    pub magazine: Option<handling::Magazine>,
     pub supported: bool,
     pub tactical: bool,
     pub origin: [f32; 4],
@@ -154,6 +159,7 @@ impl Player {
         }
     }
     fn cancel(&mut self) {
+        self.kit.clear();
         self.history.reset();
         self.jab.reset();
         self.sweep.reset();
@@ -187,6 +193,7 @@ impl Player {
     // Pausing is different from losing tracking. Freeze the simulation in
     // place, including momentum and tether, and consume menu button edges.
     pub fn paused(&mut self, input: &XrInput, epoch: u64, now: i64) -> View {
+        self.kit.clear();
         self.vignette = 0.;
         self.history.reset();
         self.jab.reset();
@@ -231,6 +238,7 @@ impl Player {
             && !reset
             && last.is_some_and(|(e, _)| e == epoch);
         if self.combat.practice.is_none() && (toggle || self.combat.choosing) {
+            self.kit.clear();
             if !self.combat.choosing || reset || last.is_none_or(|(e, _)| e != epoch) {
                 self.board.place(input);
             }
@@ -269,7 +277,24 @@ impl Player {
         };
         self.feedback.left_handed = self.comfort.lefty();
         let smooth = self.comfort.smooth();
-        let actions = self.controls.sample(input, active, smooth);
+        let live = active && (!self.combat.started || self.combat.health > 0);
+        let (wheel, selection) = self.wheel_input(input, now, live && elapsed > 0);
+        let mut buttons = *input;
+        let spare = &mut buttons.hands[usize::from(self.comfort.lefty())];
+        if spare.tracked && spare.active {
+            self.kit.grip_consumed =
+                spare.down(XrButton::Squeeze) && (self.kit.grip_consumed || self.kit.busy());
+        }
+        if self.kit.grip_consumed {
+            spare.buttons &= !XrButton::Squeeze.bit();
+        }
+        let mut actions = self.controls.sample(&buttons, active && !wheel, smooth);
+        if wheel {
+            self.controls.reset();
+            self.combat.disarm();
+            self.practice_input.fire = None;
+            self.fire_ready = false;
+        }
         let seconds = elapsed as f32 * 1e-9;
         let angle = self.comfort.angle(actions.turn, seconds);
         // Rise quickly during artificial motion, release more gently. The
@@ -306,7 +331,8 @@ impl Player {
         let mut posed = *input;
         let index = usize::from(!self.comfort.lefty());
         let [support, gun] = self.comfort.hands(input);
-        let free = self.body.tether.is_none()
+        let free = !self.kit.busy()
+            && self.body.tether.is_none()
             && !self.combat.pending_power
             && !input.hands[0].down(XrButton::Secondary)
             && (!self.combat.started || self.combat.health > 0);
@@ -320,12 +346,39 @@ impl Player {
                 free,
             );
         }
+        let gun_tracked = active && gun.active && gun.tracked;
+        let next = actions.pressed[NEXT];
+        let prev = actions.pressed[PREV];
+        if self.combat.practice.is_none() && gun_tracked {
+            self.change_weapon(selection, (next != prev).then_some(next));
+        } else if self.combat.practice.is_some()
+            && (next != prev || selection.is_some_and(|id| id != self.combat.arsenal.id()))
+        {
+            actions.pressed[NEXT] = true;
+            actions.pressed[PREV] = false;
+            self.kit.clear();
+            self.fire_ready = false;
+        }
+        let loading = self.magazine_input(&posed, now, live, actions.pressed[RELOAD]);
+        if self.combat.aiming.reload() != crate::aim::Reload::Arcade {
+            actions.pressed[RELOAD] = false;
+        }
+        if loading || wheel {
+            self.fire_ready = false;
+            self.practice_input.fire = None;
+            if loading {
+                self.cancel_hook();
+            }
+        }
         let input = &posed;
-        let gestures = active && (smooth || angle == 0.) && !self.aim.supported;
+        let gestures =
+            active && !loading && !wheel && (smooth || angle == 0.) && !self.aim.supported;
         self.sample_jab(input, now, anchor, gestures);
         let gain = self.movement_gain(input, active, actions.pressed[SPRINT]);
         if self.combat.practice.is_some() {
-            return self.update_practice(input, active, elapsed, actions, anchor, gain);
+            let mut view = self.update_practice(input, active, elapsed, actions, anchor, gain);
+            self.decorate(&mut view);
+            return view;
         }
         if tracked {
             if start && self.start_ready && !self.combat.running() {
@@ -345,21 +398,6 @@ impl Player {
         let tracked = active && right.active && right.tracked;
         if tracked {
             let fire = right.down(XrButton::Trigger);
-            let next = actions.pressed[NEXT];
-            let prev = actions.pressed[PREV];
-            if next != prev {
-                if self.combat.arsenal.cycle(next) {
-                    let id = self.combat.arsenal.id();
-                    self.combat.cancel();
-                    self.fire_ready = false;
-                    let cue = rogue_shooter_exact::audio::RELOADS[id]
-                        .last()
-                        .copied()
-                        .unwrap_or("sleeve");
-                    self.feedback.play(cue, None, 0.68, 1.);
-                    self.feedback.equipment(1, 0.30, 24);
-                }
-            }
             if actions.pressed[RELOAD] {
                 self.combat.pending_reload = true;
             }
@@ -392,7 +430,7 @@ impl Player {
             let feet = input.hands[0];
             let stick = feet.stick;
             let walking = feet.active && feet.tracked;
-            let launcher_tracked = left.active && left.tracked;
+            let launcher_tracked = left.active && left.tracked && !loading;
             let held = launcher_tracked && left.down(XrButton::Trigger);
             let power = feet.down(XrButton::Secondary);
             self.combat.launcher = launcher_tracked.then(|| launcher(view.origin, left));
@@ -556,6 +594,7 @@ impl Player {
                 .map(|v| [v.x, v.y, v.z, 0.]),
             );
         }
+        self.decorate(&mut view);
         view
     }
     fn origin(&self, anchor: [f32; 3]) -> [f32; 4] {
@@ -583,6 +622,8 @@ impl Player {
         gun[1][3] = arsenal.reload() as f32 / 104.;
         gun[2][3] = self.combat.barrier as f32 / 30.;
         View {
+            wheel: None,
+            magazine: None,
             supported: self.aim.supported,
             tactical: self.pace == Pace::Tactical,
             origin,
@@ -1027,6 +1068,104 @@ mod tests {
         assert_eq!(p.yaw, 0.);
     }
 
+    #[test]
+    fn physical_reload_needs_a_fresh_grab_and_dock() {
+        use exact_game_core::math::Vec3;
+        let mut p = Player::default();
+        p.combat.aiming.change(6, 2);
+        p.combat.ammo = 0;
+        let mut input = hands();
+        input.hands[1].grip.position = Vec3::new(0.12, -0.2, -0.4);
+        let mut now = 0;
+        let mut step = |p: &mut Player, buttons, grab, at, tracked| {
+            input.hands[1].buttons = buttons;
+            input.hands[0].grip.position = at;
+            input.hands[0].tracked = tracked;
+            input.hands[0].buttons = if grab { XrButton::Squeeze.bit() } else { 0 };
+            now += 16_666_667;
+            p.update(&input, true, 1, now);
+        };
+        let hip = Vec3::new(-0.22, -0.58, -0.21);
+        let well = Vec3::new(0.12, -0.34, -0.42);
+        for _ in 0..130 {
+            step(&mut p, 0, false, hip, true);
+        }
+        assert_eq!(p.combat.ammo, 0);
+        step(&mut p, XrButton::Stick.bit(), false, hip, true);
+        step(&mut p, 0, true, hip, true);
+        step(&mut p, 0, true, hip, false);
+        for _ in 0..110 {
+            step(&mut p, 0, true, well, true);
+        }
+        assert_eq!(p.combat.ammo, 0);
+        step(&mut p, 0, false, hip, true);
+        step(&mut p, 0, true, hip, true);
+        step(&mut p, 0, true, well, true);
+        for _ in 0..55 {
+            step(&mut p, 0, false, well, true);
+        }
+        assert_eq!(p.combat.ammo, 12);
+    }
+    #[test]
+    fn assisted_reload_seats_every_ranged_weapon_with_either_hand() {
+        use exact_game_core::math::Vec3;
+        for id in [0, 1, 2, 3, 4, 5, 7] {
+            for lefty in [false, true] {
+                let mut p = Player::default();
+                if lefty {
+                    p.comfort.change(5, 1);
+                }
+                p.combat.arsenal.select(id);
+                p.combat.aiming.change(6, 1);
+                p.combat.ammo = 0;
+                let mut input = hands();
+                let hand = usize::from(lefty);
+                let sign = if lefty { -1. } else { 1. };
+                input.hands[1 - hand].grip.position = Vec3::new(0.12 * sign, -0.2, -0.4);
+                for i in 0..120 {
+                    input.hands[hand].grip.position = match i {
+                        0..=57 => Vec3::new(-0.3 * sign, -0.1, -0.3),
+                        58..=60 => Vec3::new(-0.22 * sign, -0.58, -0.21),
+                        _ => Vec3::new(0.12 * sign, -0.34, -0.5),
+                    };
+                    let v = p.update(&input, true, 1, i * 16_666_667);
+                    if i == 60 {
+                        assert!(v.magazine.unwrap().carrying);
+                        assert_eq!(p.combat.ammo, 0);
+                    }
+                }
+                assert_eq!(p.combat.ammo, p.combat.capacity(), "slot {id}");
+                assert_eq!(p.combat.reload, 0);
+            }
+        }
+    }
+    #[test]
+    fn wheel_rejects_locked_slots_and_swaps_back_without_turning() {
+        let mut p = Player::default();
+        p.combat.start(&p.body);
+        p.combat.inventory = (1 << 4) | (1 << 2);
+        let mut input = hands();
+        let mut now = 0;
+        let mut choose = |x, y, frames| {
+            for i in 0..=frames + 1 {
+                now += 16_666_667;
+                input.hands[0].buttons = if i > 0 && i <= frames {
+                    XrButton::DpadLeft.bit()
+                } else {
+                    0
+                };
+                input.hands[1].stick.x = x;
+                input.hands[1].stick.y = y;
+                p.update(&input, true, 1, now);
+            }
+            assert_eq!(p.yaw, 0.);
+            p.combat.arsenal.id()
+        };
+        assert_eq!(choose(0., 1., 16), 4);
+        assert_eq!(choose(1., 0., 16), 2);
+        assert_eq!(choose(0., 0., 16), 2);
+        assert_eq!(choose(0., 0., 3), 4);
+    }
     #[test]
     fn manual_reload_starts_on_right_click() {
         let mut player = Player::default();

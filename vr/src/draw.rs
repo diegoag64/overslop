@@ -49,7 +49,7 @@ const SKY: usize = EFFECTS + 1;
 const PANEL: usize = SKY + 1;
 const TERRAIN: usize = PANEL + 1;
 fn outlined(id: i32) -> bool {
-    matches!(id, -10 | -8 | -7 | -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
+    matches!(id, -11 | -10 | -8 | -7 | -2 | 0..=22 | 24..=29 | 32..=36 | 39..=41 | 48..=54 |
                     56..=58 | 60..=87 | 98..=156 | 159..=162 | 201..=224)
 }
 const MAX_INSTANCES: usize = 65536;
@@ -92,7 +92,7 @@ impl Scene {
             )
             .chain([box_mesh(-4.)])
             .chain(rogue_shooter_exact::vr::gloves())
-            .chain([super::launcher::mesh()])
+            .chain([super::launcher::mesh(), super::launcher::magazine()])
         {
             let base = (vertices.len() / 24) as u32;
             let start = (indices.len() / 4) as u32;
@@ -531,7 +531,7 @@ pub fn frame(
     let [aa, _, shadows, reflections, ink, clouds] = menu.quality.0;
     let pipeline = |pass: Pass| SetPipeline(h(pass as u32 * 2 + aa as u32));
     let msaa = aa > 0;
-    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 6 * 16;
+    let length = 224 + super::combat::BYTES as u32 + 64 + 35 * 48 + 7 * 16;
     debug_assert!(length <= 65536);
     let color = eye * 3;
     let depth = color + 1;
@@ -645,7 +645,11 @@ pub fn frame(
     // rays, physical poses and the lettering on the wrist remain unchanged.
     let mirror = menu.comfort.lefty();
     let mut gun = view.gun;
-    let mut offhand = view.left.unwrap_or_default();
+    let mut offhand = view
+        .magazine
+        .map(|m| m.axes)
+        .or(view.left)
+        .unwrap_or_default();
     if mirror {
         for axis in [&mut gun[0], &mut offhand[0]] {
             for n in &mut axis[..3] {
@@ -695,6 +699,13 @@ pub fn frame(
             offhand[3][3] = (crate::aim::mount(id, true).sight - crate::aim::BASE) * 100.;
         }
     }
+    if let Some(m) = view.magazine {
+        offhand[0][3] = -m.socket;
+        offhand[1][3] = m.drop_time;
+    }
+    if let Some(wheel) = view.wheel {
+        offhand = wheel.axes;
+    }
     // All menus stow the launcher and use its transform for the board.
     if let Some(board) = view.board {
         offhand = board.axes;
@@ -735,6 +746,12 @@ pub fn frame(
         ]
         .into_iter()
         .flat_map(f32::to_le_bytes),
+    );
+    bytes.extend(
+        view.magazine
+            .map_or([0.; 4], |m| m.spent)
+            .into_iter()
+            .flat_map(f32::to_le_bytes),
     );
     debug_assert_eq!(bytes.len() as u32 - offset, length);
     commands.push(WriteBuffer {
@@ -793,6 +810,7 @@ pub fn frame(
                 9 => menu.gloves && view.weapon.is_some(),
                 10 => menu.gloves && view.left.is_some(),
                 11 => !menu.gloves && view.left.is_some(),
+                12 => view.magazine.is_some(),
                 _ => unreachable!(),
             }
     };
@@ -876,4 +894,4 @@ pub fn frame(
     });
     Frame { commands, bytes }
 }
-const HELD: usize = 8 + 4; // arsenal, health strip, both gloves and launcher
+const HELD: usize = 8 + 5; // arsenal, health strip, both gloves, launcher and cell

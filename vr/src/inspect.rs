@@ -126,6 +126,11 @@ pub fn run(basin: &mut Basin) -> Result<()> {
         "aim-left",
         "aim-laser",
         "aim-hit",
+        "gear-wheel",
+        "gear-locked",
+        "gear-eject",
+        "gear-carry",
+        "gear-seat",
     ]
     .into_iter()
     .enumerate()
@@ -717,8 +722,71 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 }
             }
         }
+        if label.starts_with("gear-") {
+            use exact_game_core::math::Vec3;
+            use host::input::XrButton::*;
+            let submissions = pair.submissions;
+            pair = synthetic();
+            pair.submissions = submissions;
+            basin.player = Default::default();
+            basin.menu.aiming = Default::default();
+            basin.menu.aiming.change(6, 2);
+            basin.dpad = Default::default();
+            for hand in &mut pair.input.hands {
+                hand.active = true;
+                hand.tracked = true;
+            }
+            let wheel = matches!(label, "gear-wheel" | "gear-locked");
+            if label == "gear-locked" {
+                basin.player.combat = combat::Combat::solo(1, 0);
+            } else {
+                basin.player.combat.arsenal.select(1);
+                basin.player.combat.ammo = 6;
+            }
+            let last = match label {
+                "gear-eject" => 9,
+                "gear-carry" => 32,
+                "gear-seat" => 42,
+                _ => 18,
+            };
+            for i in 0..=last {
+                pair.time = xr::Time::from_nanos(basin.previous.unwrap_or_default() + 16_666_667);
+                let [support, gun] = &mut pair.input.hands;
+                gun.grip.position = Vec3::new(0.14, -0.16, -0.43);
+                if wheel && i >= 2 {
+                    support.buttons = DpadLeft.bit();
+                    gun.stick.x = 1.;
+                } else if !wheel {
+                    gun.buttons = if i == 2 { Stick.bit() } else { 0 };
+                    support.buttons = if i >= 12 { Squeeze.bit() } else { 0 };
+                    support.grip.position = match i {
+                        0..=14 => Vec3::new(-0.22, -0.58, -0.21),
+                        15..=33 => Vec3::new(-0.14, -0.25, -0.46),
+                        _ => Vec3::new(0.14, -0.30, -0.56),
+                    };
+                }
+                if i < last {
+                    basin.frames(&pair, true)?;
+                }
+            }
+        }
         let paused = basin.player.combat.paint();
         let frames = basin.frames(&pair, true)?;
+        if label.starts_with("gear-") {
+            let view = basin.last_view.unwrap().0;
+            let ok = match label {
+                "gear-wheel" | "gear-locked" => view.wheel.is_some_and(|w| {
+                    w.hover == Some(2) && w.contains(2) == (label == "gear-wheel")
+                }),
+                "gear-seat" => view.magazine.is_none() && basin.player.combat.ammo == 16,
+                _ => view
+                    .magazine
+                    .is_some_and(|m| m.carrying == (label == "gear-carry")),
+            };
+            if !ok {
+                return Err(format!("unexpected weapon state at {label}. fix: check wheel routing and magazine contacts").into());
+            }
+        }
         if label.starts_with("defense-") {
             let p = &basin.player;
             let ok = match label {
@@ -944,6 +1012,31 @@ pub fn run(basin: &mut Basin) -> Result<()> {
                 _ => {}
             }
         }
+        if matches!(label, "gear-wheel" | "gear-carry") {
+            for (eye, image) in images.iter().enumerate() {
+                // Gold Solar Flare wedge or the four cyan bars on the cell.
+                let wheel = label == "gear-wheel";
+                let (x, y, w, h) = if wheel {
+                    (587, 418, 128, 124)
+                } else {
+                    (236, 708, 166, 130)
+                };
+                let count = (y..y + h)
+                    .flat_map(|j| (x..x + w).map(move |i| 4 * (j * 960 + i)))
+                    .filter(|&i: &usize| {
+                        if wheel {
+                            image[i] > 224 && image[i + 1] > 150 && image[i + 2] < 80
+                        } else {
+                            image[i] < 135 && image[i + 1] > 210 && image[i + 2] > 212
+                        }
+                    })
+                    .count();
+                println!("{label}: {count} accent pixels in eye {eye}");
+                if count < if wheel { 1800 } else { 180 } {
+                    return Err(format!("missing equipment in {label} eye {eye}. fix: check wheel projection and cell pose").into());
+                }
+            }
+        }
         if label.starts_with("aim-") && !matches!(label, "aim-settings" | "aim-laser" | "aim-hit") {
             // Only the eye behind the sight sees the red core. Check its
             // position against the actual collision, including parallax.
@@ -1052,6 +1145,7 @@ pub fn run(basin: &mut Basin) -> Result<()> {
             && !label.starts_with("punch-")
             && label != "melee-fang"
             && !label.starts_with("aim-")
+            && !label.starts_with("gear-")
             && !label.starts_with("comfort")
             && !label.starts_with("defense-")
             && !label.starts_with("combo-")
@@ -1909,11 +2003,45 @@ fn aim_range_dpad_cycles_once_and_stays_out_of_combat() {
         assert_eq!(step(&mut b, DpadRight.bit()), distance);
         step(&mut b, 0);
     }
-    assert_eq!(step(&mut b, DpadLeft.bit()), 50);
+    assert_eq!(step(&mut b, DpadLeft.bit()), 0);
+    assert_eq!(step(&mut b, 0), 50);
     b.player.combat.start(&b.player.body);
     step(&mut b, 0);
     assert_eq!(step(&mut b, DpadRight.bit()), 0);
     assert_eq!(b.menu.aiming.distance(), 50);
+}
+
+#[test]
+fn wheel_hold_routes_stick_and_cancels_on_focus_loss() {
+    use host::input::XrButton::*;
+    let mut b = Basin::free_roam().unwrap();
+    let mut pair = synthetic();
+    for h in &mut pair.input.hands {
+        h.active = true;
+        h.tracked = true;
+    }
+    let mut step = |buttons, x, focused| {
+        pair.input.hands[0].buttons = buttons;
+        pair.input.hands[1].stick.x = x;
+        pair.focused = focused;
+        pair.time = xr::Time::from_nanos(pair.time.as_nanos() + 16_666_667);
+        b.frames(&pair, false).unwrap();
+        assert_eq!(b.player.combat.range.distance, 0);
+        assert_eq!(b.last_view.unwrap().0.origin[3], 0.);
+        b.player.combat.arsenal.id()
+    };
+    step(0, 0., true);
+    for _ in 0..16 {
+        assert_eq!(step(DpadLeft.bit(), 1., true), 4);
+    }
+    step(DpadLeft.bit(), 1., false);
+    assert_eq!(step(0, 1., true), 4);
+    step(0, 0., true);
+    for _ in 0..16 {
+        step(DpadLeft.bit(), 1., true);
+    }
+    assert_eq!(step(0, 1., true), 2);
+    assert_eq!(step(0, 1., true), 2);
 }
 
 #[test]

@@ -3,23 +3,25 @@ use exact_game_core::math::{Lerp, Quat, Vec3};
 use host::input::{XrButton, XrController};
 use rogue_shooter_exact::{arsenal::FANG, world};
 
-pub const LABELS: [&str; 6] = [
+pub const LABELS: [&str; 7] = [
     "Sight",
     "Laser",
     "Grip pitch",
     "Aim smoothing",
     "Two-hand brace",
     "Roam target",
+    "Reload",
 ];
-pub const HINTS: [&str; 6] = [
+pub const HINTS: [&str; 7] = [
     "LOOK THROUGH WITH ONE EYE",
     "SHOW THE SHOT PATH",
     "POSITIVE TILTS THE MUZZLE UP",
     "FILTER SMALL WRIST ROTATIONS",
     "SUPPORT UNDER THE FRONT GRIP",
     "FREE ROAM AT THE WATERFALL",
+    "EJECT WITH RELOAD",
 ];
-const VALUES: [&[&str]; 6] = [
+const VALUES: [&[&str]; 7] = [
     &["Original", "Holo"],
     &["Off", "Dot", "Beam"],
     &[
@@ -29,12 +31,19 @@ const VALUES: [&[&str]; 6] = [
     &["Off", "Light", "Medium", "Strong"],
     &["Off", "On"],
     &["Off", "5 M", "10 M", "25 M", "50 M"],
+    &["Arcade", "Assisted", "Manual"],
 ];
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reload {
+    Arcade,
+    Assisted,
+    Manual,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Settings([u8; 6]);
+pub struct Settings([u8; LABELS.len()]);
 impl Default for Settings {
     fn default() -> Self {
-        Self([1, 0, 4, 0, 1, 0])
+        Self([1, 0, 4, 0, 1, 0, 0])
     }
 }
 impl Settings {
@@ -52,7 +61,11 @@ impl Settings {
             return Some((data, Self::default()));
         }
         let (base, tail) = data.split_at(previous);
-        let aim = Self(tail.try_into().ok()?);
+        let mut aim = Self::default();
+        if !matches!(tail.len(), 6 | 7) {
+            return None;
+        }
+        aim.0[..tail.len()].copy_from_slice(tail);
         aim.0
             .iter()
             .zip(VALUES)
@@ -61,6 +74,9 @@ impl Settings {
     }
     pub fn holo(self) -> bool {
         self.0[0] != 0
+    }
+    pub fn reload(self) -> Reload {
+        [Reload::Arcade, Reload::Assisted, Reload::Manual][self.0[6] as usize]
     }
     pub fn laser(self) -> u8 {
         self.0[1]
@@ -186,6 +202,12 @@ fn aim_settings_preserve_previous_installs_and_reject_invalid_values() {
         prefs.change(row, 1);
     }
     let mut data = [&previous[..], prefs.bytes()].concat();
+    let mut legacy = prefs;
+    legacy.change(6, -1);
+    assert_eq!(
+        Settings::unpack(&data[..data.len() - 1], previous.len()),
+        Some((&previous[..], legacy))
+    );
     assert_eq!(
         Settings::unpack(&data, previous.len()),
         Some((&previous[..], prefs))

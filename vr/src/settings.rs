@@ -470,11 +470,36 @@ impl Menu {
             );
         }
         if self.page == Page::Aim {
-            canvas.rect(38, 397, 948, 3, [60, 80, 107, 255]);
-            canvas.text(64, 422, crate::aim::HINTS[self.row], green);
-            canvas.text(64, 505, "SIGHTS ZEROED AT 25 M", white);
-            canvas.text(64, 553, "FREE ROAM   PRACTICE RANGE", white);
-            canvas.text(64, 601, "D-PAD L/R   CHANGE DISTANCE", white);
+            canvas.rect(38, 428, 948, 3, [60, 80, 107, 255]);
+            canvas.text(64, 445, crate::aim::HINTS[self.row], green);
+            let hints = if self.row == 6 {
+                match self.aiming.reload() {
+                    crate::aim::Reload::Arcade => [
+                        "AUTO WHEN EMPTY",
+                        "TAP RELOAD TO TOP UP",
+                        "HOLD D-PAD LEFT FOR WHEEL",
+                    ],
+                    crate::aim::Reload::Assisted => [
+                        "AUTO EJECT WHEN EMPTY",
+                        "REACH TO HIP WITH FREE HAND",
+                        "LIFT CELL UNDER GUN",
+                    ],
+                    crate::aim::Reload::Manual => [
+                        "TAP RELOAD TO EJECT",
+                        "HOLD FREE GRIP AT HIP",
+                        "LIFT CELL UNDER GUN",
+                    ],
+                }
+            } else {
+                [
+                    "SIGHTS ZEROED AT 25 M",
+                    "TAP D-PAD L/R FOR RANGE",
+                    "HOLD D-PAD LEFT FOR WHEEL",
+                ]
+            };
+            for (i, line) in hints.into_iter().enumerate() {
+                canvas.text(64, 505 + i * 48, line, white);
+            }
         } else if self.page == Page::Comfort {
             canvas.rect(38, 397, 948, 3, [60, 80, 107, 255]);
             canvas.text(64, 422, comfort::HINTS[self.row], green);

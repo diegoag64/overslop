@@ -110,6 +110,48 @@ pub fn with_optic((id, mesh): (usize, Mesh)) -> Mesh {
     b.0
 }
 
+// The spare, spent cell and receiver guide use one outlined mesh.
+// The shader places each independently in controller space.
+pub fn magazine() -> Mesh {
+    let mut b = Builder(Mesh {
+        vertices: vec![],
+        indices: vec![],
+        instances: vec![[0., 0., 0., 0., 1., 1., 1., -11., 0., 0., 0.]],
+    });
+    for part in [0, 3] {
+        for (z, half, w, d, tint) in [
+            (20., 62., 30., 39., INK),
+            (21., 43., 31., 40., STEEL),
+            (-37., 9., 33., 42., INK),
+            (-34., 4., 34., 43., BRASS),
+            (71., 8., 32., 41., BLUE),
+            (77., 3., 32., 41., LIGHT),
+            (89., 7., 21., 28., BRASS),
+            (96., 2., 17., 23., IVORY),
+        ] {
+            b.prism(2, [0., 0., z], [w, d, half], 8, tint, part);
+        }
+        for side in [-1., 1.] {
+            for i in 0..4 {
+                b.prism(
+                    1,
+                    [0., side * 37., i as f32 * 15. - 4.],
+                    [19., 1.5, 5.],
+                    4,
+                    if part == 0 { LIGHT } else { INK },
+                    part,
+                );
+            }
+        }
+    }
+    for side in [-1., 1.] {
+        b.prism(2, [side * 35., 0., 0.], [6., 52., 7.], 4, INK, 1);
+        b.prism(2, [side * 35., 0., -6.], [6., 49., 3.], 4, LIGHT, 2);
+        b.prism(2, [0., side * 39., 0.], [52., 6., 5.], 4, LIGHT, 2);
+    }
+    b.0
+}
+
 pub fn mesh() -> Mesh {
     let mut b = Builder(Mesh {
         vertices: vec![],

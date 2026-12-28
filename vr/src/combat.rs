@@ -194,9 +194,12 @@ impl Combat {
         let shot = self.pending.take();
         let id = self.arsenal.id();
         let old = self.arsenal.reload();
-        let fired = self
-            .arsenal
-            .tick(shot.is_some(), std::mem::take(&mut self.pending_reload));
+        let reload = std::mem::take(&mut self.pending_reload);
+        let fired = if self.aiming.reload() == crate::aim::Reload::Arcade {
+            self.arsenal.tick(shot.is_some(), reload)
+        } else {
+            self.arsenal.physical_tick(shot.is_some())
+        };
         let new = self.arsenal.reload();
         for (mark, &cue) in [1, 49, 81]
             .into_iter()

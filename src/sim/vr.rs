@@ -174,6 +174,23 @@ impl Arsenal {
         s.weapon_tick(fire, reload, false, false)
     }
 
+    // In physical mode an empty chamber waits for a tracked insertion.
+    // Age the action and cooldown even while the support hand is busy.
+    pub fn physical_tick(&mut self, fire: bool) -> bool {
+        if self.reload() == 0 && self.ammo() == 0 && self.id() != crate::arsenal::FANG {
+            self.0.age();
+            return false;
+        }
+        self.tick(fire, false)
+    }
+
+    pub fn insert_magazine(&mut self) {
+        let s = &mut self.0;
+        // The next weapon tick crosses the shared frame 72 refill event.
+        s.reload_ticks = (71 * (s.reload_duration() - 1)).div_ceil(103);
+        s.reload = 71;
+    }
+
     // Swap ownership for the duration of the attack. The actual hit tests,
     // damage, status effects and pierce/chain selection stay in arsenal.rs.
     pub fn resolve(

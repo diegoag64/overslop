@@ -42,7 +42,7 @@ impl Player {
     ) -> View {
         let [left, right] = self.comfort.hands(input);
         let gun = active && right.tracked && right.active;
-        let hand = active && left.tracked && left.active;
+        let hand = active && left.tracked && left.active && !self.kit.busy();
         let f = input.head.forward();
         let heading = f.x.atan2(-f.z);
         if self.tick == 0 && active {
@@ -100,6 +100,11 @@ impl Player {
             self.history
                 .capture(&self.body, &self.combat, Some(&session.live));
             let impact = session.practice_tick(step);
+            // The match starts a reload automatically on an empty chamber.
+            // Only the local VR fighter waits for a real insertion.
+            if self.combat.aiming.reload() != crate::aim::Reload::Arcade && before.reload == 0 {
+                session.live.players[0].reload = 0;
+            }
             let m = &session.live;
             let confirm = self.combat.confirm.saturating_sub(1);
             self.sync_match(m);
@@ -246,6 +251,48 @@ mod tests {
         assert_eq!(s.live.players[0].pawn.hook, None);
     }
 
+    #[test]
+    fn physical_crosswind_reload_and_wheel_only_affect_local_fighter() {
+        let mut player = Player::practice(Mode::Teams, Difficulty::Standard);
+        let m = &mut player.combat.practice.as_mut().unwrap().live;
+        m.tick = COUNTDOWN;
+        m.players[0].ammo[0] = 0;
+        player.combat.aiming.change(6, 1);
+        let mut input = XrInput {
+            head_tracked: true,
+            ..Default::default()
+        };
+        for h in &mut input.hands {
+            h.active = true;
+            h.tracked = true;
+        }
+        input.hands[1].grip.position = Vec3::new(0.16, -0.2, -0.4);
+        for i in 0..125 {
+            input.hands[0].grip.position = match i {
+                0..=42 => Vec3::new(-0.3, -0.1, -0.3),
+                43..=51 => Vec3::new(-0.22, -0.58, -0.21),
+                _ => Vec3::new(0.16, -0.34, -0.51),
+            };
+            if (100..=120).contains(&i) {
+                input.hands[0].buttons = XrButton::DpadLeft.bit();
+                input.hands[1].stick.x = 1.;
+            } else {
+                input.hands[0].buttons = 0;
+            }
+            let v = player.update(&input, true, 1, i * 16_666_667);
+            if i == 42 {
+                assert_eq!(player.combat.reload, 0);
+                assert_eq!(player.combat.ammo, 0);
+            }
+            if i == 96 {
+                assert_eq!(player.combat.ammo, 24);
+            }
+            if i == 119 {
+                assert_eq!(v.wheel.unwrap().hover, Some(1));
+            }
+        }
+        assert_eq!(player.combat.arsenal.id(), 1);
+    }
     #[test]
     fn comfort_crosswind_left_trigger_fires_and_right_stick_turns() {
         let mut player = Player::practice(Mode::Teams, Difficulty::Veteran);
