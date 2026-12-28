@@ -302,7 +302,6 @@ fn main() -> Result<()> {
                 unsafe { host::windows::open(&loader, "OVERSLOP VR", Default::default(), false) }?;
             // The generic Frame profile combines X, Y and B into Secondary.
             headset.use_frame_x_for_secondary();
-            headset.use_frame_dpad();
             let profiles = headset.frame_controllers();
             headset.register_manifest(BUNDLE)?;
             let output = audio::Output::open();

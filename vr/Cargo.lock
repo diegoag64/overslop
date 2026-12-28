@@ -323,7 +323,7 @@ dependencies = [
 [[package]]
 name = "exact-game-quest-vulkan"
 version = "0.2.0"
-source = "git+https://github.com/diegoag64/exact3-vr.git?rev=e5da85c9c9ff1722cd87ecfc1f62598e3831fb53#e5da85c9c9ff1722cd87ecfc1f62598e3831fb53"
+source = "git+https://github.com/diegoag64/exact3-vr.git?rev=f7d0fa38548de2939b8955b3ea961a294dc36dd8#f7d0fa38548de2939b8955b3ea961a294dc36dd8"
 dependencies = [
  "ash",
  "exact-game-core",
@@ -412,7 +412,7 @@ dependencies = [
 [[package]]
 name = "exact-game-xr"
 version = "0.2.0"
-source = "git+https://github.com/diegoag64/exact3-vr.git?rev=e5da85c9c9ff1722cd87ecfc1f62598e3831fb53#e5da85c9c9ff1722cd87ecfc1f62598e3831fb53"
+source = "git+https://github.com/diegoag64/exact3-vr.git?rev=f7d0fa38548de2939b8955b3ea961a294dc36dd8#f7d0fa38548de2939b8955b3ea961a294dc36dd8"
 dependencies = [
  "exact-game-core",
  "exact-game-data",

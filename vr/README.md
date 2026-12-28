@@ -138,8 +138,8 @@ Move up to the tab bar to change departments.
 - **Arsenal** sells weapons at the same prices as the browser game. Select
   the equipped weapon again for Mk 2 (180 CR) or Mk 3 (310 CR).
 - **Powers** offers Gravity Bomb, Fire Bomb and Storm Grenade. Aim the
-  left launcher through the charge and release. D-pad left, up and right
-  share the same action on Frame. On Touch use left Y.
+  left launcher through the charge and release. Use D-pad Up on Frame or
+  left Y on Touch.
 
 A run starts with 100 credits. A regular kill pays 4, clearing a wave pays
 20 and an unwounded clear adds 15 before bonuses. Supplies restock on a clear.
@@ -279,8 +279,8 @@ either one without changing your bindings or graphics preset.
   of you with the right controller. Point the blade toward your target.
   The right trigger still works with gestures disabled.
 
-OVERSLOP requests independent Frame D-pad directions and the X-only binding
-from the OpenXR host. B and Y remain unassigned.
+The OpenXR host reports all four Frame D-pad directions independently.
+OVERSLOP requests the X-only binding. B and Y remain unassigned.
 On Touch, left X opens the pause menu and right B takes the place of Frame X.
 
 ## Record the PCVR view
