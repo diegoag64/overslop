@@ -31,8 +31,10 @@ pub fn append(source: &mut String) -> Result<(), String> {
         "@vertex fn qv(@location(0) point:vec3f,@location(1) finish:u32,@location(2) paint:u32,
            @location(3) at:vec4f,@location(4) scale:vec4f,@location(5) params:vec3f,@location(6) hull:u32)->QuayOut {
            let k=finish&255u; let time=sceneTime(); var p=point;",
-        section(quay,"let local=p;","return QuayOut")?,
-        "return QuayOut(project(p-view.eye.xyz,1.),p,local,unpack(f32(paint)),finish);}
+        section(quay,"let local=p;","let placed=quayPlace(")?,
+        // Match the non-Studio quayPlace with the VR instance attributes.
+        "p=vec3f(rotate(p.xy,at.w),p.z)*scale.x+at.xyz;
+         return QuayOut(project(p-view.eye.xyz,1.),p,local,unpack(f32(paint)),finish);}
          fn quayQuality()->vec2f{return vec2f(view.options.z,view.head[3].w);}",
         section(quay,"fn quaySun","@fragment fn porcelain")?,
         "@fragment fn qf(o:QuayOut)->@location(0) vec4f {
@@ -41,7 +43,7 @@ pub fn append(source: &mut String) -> Result<(), String> {
           if radius>0. && distance(o.world,view.eye.xyz+toWorld(view.head[3].xyz))<radius*.72 {discard;}
           return displayInk(o.world,c);
         }",
-    ].join("\n").replace("t.at.","at.").replace("t.size.x","scale.x")
+    ].join("\n").replace("t.at.","at.")
        .replace("game.clock.x","sceneTime()").replace("game.quality.x","quayQuality().x")
        .replace("game.quality.w","quayQuality().y").replace("surface_sampler","linear_sampler"));
     let shared = [

@@ -8,7 +8,7 @@ const DISTANT: &[u8] = include_bytes!("../../assets/crosswind-far.bin");
 const LIGHT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/crosswind-shade"));
 
 pub(super) struct Part {
-    batch: Batch,
+    pub(super) batch: Batch,
     fade: Option<(Batch, f32)>,
     distant: Option<(Batch, f32)>,
     sites: Vec<Item>,
@@ -167,6 +167,32 @@ fn a_turn_keeps_the_middle_of_the_sweep_on_a_narrow_display() {
     assert!(!test(behind, 0.1));
 }
 
+#[cfg(studio_preview)]
+pub(super) fn drafts(r: &mut Registrar<'_>) -> [Batch; 2] {
+    // The immutable vertex stream indexes a variable number of triangles
+    // in the preview's existing atlas. Each triangle fits in one Item.
+    let layout = [VertexFormat::Uint32];
+    let n = 3 * crate::studio::placements::MAX_TRIANGLES as u32;
+    let vertices = (0..n).flat_map(u32::to_le_bytes).collect();
+    let geometry = r.geometry(&layout, vertices, None);
+    ["porcelain", "winterPaint"].map(|fragment| {
+        let pipeline =
+            r.pipeline(Pipeline::new(Role::Color, "draftVertex", &layout).fragment(fragment));
+        Batch::new(pipeline, geometry)
+    })
+}
+
+#[cfg(studio_preview)]
+fn preview_site(site: &crate::studio::placements::Site) -> Item {
+    // Levels is Y-up. Conjugate the rotation by the same change of basis
+    // as the position and permute scale without negating any axis.
+    let [x, y, z] = site.position;
+    let [a, b, c, w] = site.rotation;
+    let [sx, sy, sz] = site.scale;
+    // params.w is zero for baked yaw-only items. Offset w to mark a quaternion.
+    Item([x, -z, y, a, sx, sz, sy, -c, 0., site.tint as f32, b, w + 2.])
+}
+
 impl Ink {
     pub(super) fn festival(&mut self, aspect: f32) {
         let art = self.art.as_ref().unwrap();
@@ -182,16 +208,48 @@ impl Ink {
         let sorted = &mut self.sorted;
         self.cast.clear();
         let eye = s.eye();
-        self.screens.harbor(&s, aspect, sweep);
+        // The baked facade occluders may no longer be solid after an edit.
+        #[cfg(studio_preview)]
+        let occlude = self.placements.groups.is_empty();
+        #[cfg(not(studio_preview))]
+        let occlude = true;
+        if occlude {
+            self.screens.harbor(&s, aspect, sweep);
+        }
         let distance = [0.55, 1., f32::INFINITY][s.prefs.detail as usize];
+        #[cfg(studio_preview)]
+        let winter = (self.winter.enabled && self.arena.is_none()).then_some(&art.winter);
+        // The preview otherwise pins the highest detail, which disables far meshes.
+        #[cfg(studio_preview)]
+        let distance = if winter.is_some() {
+            distance.min(1.)
+        } else {
+            distance
+        };
         // The basin buckets are empty in Crosswind. Reuse one to gather
         // a distant batch without a sort, a second scan or a per-frame Vec.
         let far = &mut sorted[0];
-        for part in &art.harbor {
+        #[cfg(studio_preview)]
+        let mut groups = self.placements.groups.iter().peekable();
+        for (_index, part) in art.harbor.iter().enumerate() {
             let start = items.len();
             let mut paint = &part.batch;
-            for &site in &part.sites {
+            let sites = part.sites.iter().copied();
+            #[cfg(studio_preview)]
+            let sites = {
+                let group = groups.next_if(|g| g.mesh as usize == _index);
+                sites
+                    .take(if group.is_some() { 0 } else { part.sites.len() })
+                    .chain(
+                        group
+                            .into_iter()
+                            .flat_map(|g| g.sites.iter().map(preview_site)),
+                    )
+            };
+            for site in sites {
                 let scale = site.0[4];
+                #[cfg(studio_preview)]
+                let scale = scale.max(site.0[5]).max(site.0[6]);
                 if !visible(site, part.radius * scale) {
                     continue;
                 }
@@ -199,7 +257,7 @@ impl Ink {
                 let y = site.0[1] - eye[1];
                 let z = site.0[2] - eye[2];
                 let radius = part.radius * scale;
-                if self.screens.hidden(x, y, z, radius) {
+                if occlude && self.screens.hidden(x, y, z, radius) {
                     continue;
                 }
                 let d2 = x * x + y * y + z * z;
@@ -221,12 +279,51 @@ impl Ink {
                 }
                 items.push(site);
             }
+            #[cfg(studio_preview)]
+            let first = batches.len();
             append(batches, paint, start, items.len());
             if let Some((batch, _)) = &part.distant {
                 let start = items.len();
                 items.append(far);
                 append(batches, batch, start, items.len());
             }
+            #[cfg(studio_preview)]
+            if let Some(winter) = winter {
+                // Keep the same occlusion, geometry and close-camera fade decisions.
+                for batch in &mut batches[first..] {
+                    batch.pipeline = if batch.pipeline == part.batch.pipeline {
+                        winter.solid
+                    } else {
+                        winter.detail
+                    };
+                }
+                if part.batch.geometry == winter.window {
+                    winter.windows(self.winter, items, batches, start);
+                }
+            }
+        }
+        #[cfg(studio_preview)]
+        for group in groups {
+            let Some(pages) = &group.triangles else {
+                continue;
+            };
+            let base = items.len();
+            items.extend(pages.iter().flatten().copied().map(Item));
+            let start = items.len();
+            items.extend(group.sites.iter().map(|s| {
+                let mut item = preview_site(s);
+                item.0[8] = base as f32;
+                item
+            }));
+            let batch = art.drafts[usize::from(winter.is_some())]
+                .clone()
+                .range(0, (start - base) as u32 * 3);
+            append(batches, &batch, start, items.len());
+        }
+        #[cfg(studio_preview)]
+        if let Some(winter) = winter {
+            winter.draw(self.winter, items, batches, visible);
+            return;
         }
         let Some(view) = self.arena else {
             batches.push(art.sky.clone());

@@ -16,7 +16,8 @@ struct QuayOut {
 fn qShort(value:u32)->f32 {
     return f32(i32(value<<16u)>>16u)/128.;
 }
-@vertex fn festival(v:QuayIn)->QuayOut {
+@vertex fn festival(v:QuayIn)->QuayOut { return quayVertex(v); }
+fn quayVertex(v:QuayIn)->QuayOut {
     let t=atlas[exact_record(v.instance).word0];
     let k=(v.zf>>16u)&255u;
     let time=game.clock.x;
@@ -54,8 +55,8 @@ fn qShort(value:u32)->f32 {
         }
         default: {}
     }
-    p=vec3f(rotate(p.xy,t.at.w),p.z)*t.size.x+t.at.xyz;
-    return QuayOut(clip(camera(p)),p,local,unpack(f32(v.paint)),v.zf>>16u);
+    let placed=quayPlace(t,p,f32(v.paint));
+    return QuayOut(clip(camera(placed.xyz)),placed.xyz,local,unpack(placed.w),v.zf>>16u);
 }
 
 fn quaySun(uv:vec2f,z:f32)->f32 {

@@ -184,6 +184,9 @@ if __name__ == "__main__":
 
     names = [m.name for m in meshes]
     buf = (root / "assets/crosswind.bin").read_bytes()
+    assert (root / "assets/crosswind.names").read_text(encoding="utf-8").splitlines() == names, (
+        "stale Studio mesh names; fix: run python3 art/crosswind/bake.py"
+    )
     counts = verify(buf, names)
     check_distance(meshes)
     print("meshes, vertices, placed triangles, instances", counts)

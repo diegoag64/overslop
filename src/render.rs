@@ -14,6 +14,8 @@ mod fall;
 mod festival;
 #[cfg(feature = "vr")]
 pub(crate) use festival::harbor_maps;
+#[cfg(studio_preview)]
+mod winter;
 pub(crate) use festival::pigment;
 #[cfg(feature = "vr")]
 pub use festival::{courier_pose, harbor, harbor_pickups};
@@ -345,6 +347,10 @@ pub(crate) fn project(s: &State, aspect: f32, [x, y, z]: [f32; 3]) -> Option<[f3
 struct Art {
     harbor: Vec<festival::Part>,
     sky: Batch,
+    #[cfg(studio_preview)]
+    winter: winter::Art,
+    #[cfg(studio_preview)]
+    drafts: [Batch; 2],
     ground: landscape::Terrain,
     survey: PipelineId,
     props: Vec<[Batch; 2]>,
@@ -374,6 +380,10 @@ struct Ink {
     phone: Option<crate::handheld::DisplayPad>,
     state: State,
     picture: crate::Picture,
+    #[cfg(studio_preview)]
+    winter: crate::studio::Winter,
+    #[cfg(studio_preview)]
+    placements: crate::studio::placements::Placements,
     camera: coop_camera::Camera,
     motion: cadence::Motion,
     arena: Option<crate::ArenaView>,
@@ -497,6 +507,12 @@ impl Producer for Ink {
             include_str!("effects.wgsl"),
             include_str!("crosswind.wgsl")
         );
+        #[cfg(studio_preview)]
+        let harbor_shader = include_str!("winter.wgsl");
+        #[cfg(not(studio_preview))]
+        let harbor_shader = "fn quayPlace(t:Item,p:vec3f,paint:f32)->vec4f {
+            return vec4f(vec3f(rotate(p.xy,t.at.w),p.z)*t.size.x+t.at.xyz,paint);
+        }";
         #[cfg(feature = "handheld")]
         {
             r.texture(
@@ -504,12 +520,13 @@ impl Producer for Ink {
                 [1024, 352],
                 include_bytes!("../assets/handheld.rgba").to_vec(),
             );
-            r.shader([shader, include_str!("handheld.wgsl")].concat());
+            r.shader([shader, harbor_shader, include_str!("handheld.wgsl")].concat());
         }
         #[cfg(not(feature = "handheld"))]
         r.shader(
             [
                 shader,
+                harbor_shader,
                 "@fragment fn label(o:Overlay)->@location(0) vec4f{return printLabel(o);}",
             ]
             .concat(),
@@ -585,8 +602,13 @@ impl Producer for Ink {
                 Batch::new(solid, g).keys(0..1),
             ]
         };
+        let harbor = festival::register(r);
         self.art = Some(Art {
-            harbor: festival::register(r),
+            #[cfg(studio_preview)]
+            winter: winter::register(r, screen, &harbor),
+            #[cfg(studio_preview)]
+            drafts: festival::drafts(r),
+            harbor,
             sky: Batch::new(sky, screen).keys(0..1),
             ground: field,
             survey: solid,
@@ -628,6 +650,11 @@ impl Producer for Ink {
         for (owner, scene) in changes.of::<Scene>() {
             if let Some(scene) = scene {
                 self.picture = scene.picture;
+                #[cfg(studio_preview)]
+                {
+                    self.winter = scene.winter;
+                    self.placements.clone_from(&scene.placements);
+                }
                 let previous = self.arena.filter(|_| self.picture.smoothing != 0);
                 self.motion.sync(previous, scene.arena);
                 self.arena = scene.arena;
@@ -786,6 +813,8 @@ impl Producer for Ink {
         } else {
             0
         } as usize;
+        #[cfg(studio_preview)]
+        winter::upload(self.winter, out);
         out.write(1, 0, &header);
         out.write(1, HEADER as u64, &crate::grapple::palette(&s, POSES, pose));
         #[cfg(feature = "handheld")]
