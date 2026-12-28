@@ -83,6 +83,12 @@ across the three roster sizes. `video/duo/README.md` covers recording and replay
 
 ## Commands
 
+For the Steam Frame draft on the `overslop-vr` branch, keep screenshots out
+of Git and the PR body. After pushing a new head, run
+`bun vr/evidence.mjs --publish` on Windows to refresh the native GitHub pull
+request artifacts. Verify that the Artifacts tab reports the current commit.
+See `vr/README.md` for setup. Distinguish automated results from headset playtests.
+
 Run these commands from this directory. The game wrapper forwards them to the engine's tool.
 
 | Command | What it does |

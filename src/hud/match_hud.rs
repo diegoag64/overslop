@@ -36,6 +36,33 @@ fn arena_hud(aspect: f32, items: &mut Vec<Item>) -> Hud<'_> {
 }
 
 pub(crate) fn arena_panels(aspect: f32, view: &ArenaView, items: &mut Vec<Item>) {
+    panels(aspect, view, items, false);
+}
+
+#[cfg(feature = "vr")]
+pub fn arena_overlay(game: &Match, board: bool, frame: bool) -> Vec<[f32; 8]> {
+    let mut items = Vec::new();
+    let view = ArenaView {
+        game: *game,
+        slot: 0,
+        board,
+        practice: true,
+    };
+    panels(1280. / 900., &view, &mut items, true);
+    if board {
+        let mut h = arena_hud(1280. / 900., &mut items);
+        let back = if frame { "X" } else { "B" };
+        let hint = if game.winner.is_some() {
+            format!("A   REMATCH     /     {back}   MAIN MENU")
+        } else {
+            format!("A   /   {back}    RETURN")
+        };
+        h.centered(640., 752., 20., GOLD, &hint);
+    }
+    items.into_iter().map(Item::vr_sprite).collect()
+}
+
+fn panels(aspect: f32, view: &ArenaView, items: &mut Vec<Item>, stereo: bool) {
     let mut h = arena_hud(aspect, items);
     let m = &view.game;
     let i = view.slot;
@@ -43,11 +70,13 @@ pub(crate) fn arena_panels(aspect: f32, view: &ArenaView, items: &mut Vec<Item>)
     let mid = h.w / 2.;
     let cy = h.h / 2.;
     if view.board || m.winner.is_some() {
-        h.standings(view);
+        h.standings(view, stereo);
         return;
     }
     h.scores(m, i);
-    h.instruments(m, i);
+    if !stereo {
+        h.instruments(m, i);
+    }
     h.feed(m, i);
     if m.tick < COUNTDOWN {
         let t = COUNTDOWN - m.tick;
@@ -115,7 +144,7 @@ pub(crate) fn arena_panels(aspect: f32, view: &ArenaView, items: &mut Vec<Item>)
 
 // A marker needs sight of the rival, even when the space above them is clear.
 // Nearby couriers can hide a head too, including teammates in the same lane.
-fn visible_head(m: &Match, viewer: usize, slot: usize) -> bool {
+pub fn visible_head(m: &Match, viewer: usize, slot: usize) -> bool {
     let eye = m.players[viewer].pawn.eye();
     let head = m.players[slot].pawn.eye();
     let ray = head - eye;
@@ -372,14 +401,16 @@ impl Hud<'_> {
         }
     }
 
-    fn standings(&mut self, v: &ArenaView) {
+    fn standings(&mut self, v: &ArenaView, stereo: bool) {
         let m = &v.game;
         let teams = m.mode == Mode::Teams;
         let x = self.w / 2.;
         let h = 306. + 52. * f32::from(m.count);
         let y = (self.h - h) / 2.;
         let tint = pigment(m, v.slot, v.slot);
-        self.shape([0., 0., self.w, self.h], INK, 0.53, 0, 0.);
+        if !stereo {
+            self.shape([0., 0., self.w, self.h], INK, 0.53, 0, 0.);
+        }
         self.shape([x - 330., y, 660., h], NAVY, 0.97, 0, 0.);
         self.shape([x - 330., y, 660., 5.], tint, 1., 0, 0.);
         let (title, c) = match m.winner {
@@ -470,6 +501,9 @@ impl Hud<'_> {
             self.label(x - 26., y + 15., 15., WHITE, status);
             self.centered(x + 140., y + 11., 22., WHITE, &p.kills.to_string());
             self.centered(x + 240., y + 11., 22., COOL, &p.deaths.to_string());
+        }
+        if stereo {
+            return;
         }
         let footer = if m.winner.is_none() {
             "HOLD M OR TAB   /   STANDINGS"

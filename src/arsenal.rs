@@ -73,8 +73,33 @@ fn vector([x, y, z]: [f32; 3]) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
+pub(crate) enum Impact {
+    Direct(
+        #[cfg_attr(not(feature = "vr"), allow(dead_code))] usize,
+        [f32; 3],
+        u32,
+    ),
+    Wall([f32; 3]),
+    Blast([f32; 3], u32),
+}
+
 impl State {
     pub(crate) fn attack(&mut self) -> bool {
+        self.attack_from(self.eye(), self.direction(), |s, event| {
+            match event {
+                Impact::Direct(_, pos, amount) => s.effect(pos, 1, amount),
+                Impact::Wall(pos) => s.effect(pos, 0, 0),
+                Impact::Blast(pos, radius) => s.effect(pos, 5, radius),
+            };
+        })
+    }
+
+    pub(crate) fn attack_from(
+        &mut self,
+        eye: [f32; 3],
+        dir: [f32; 3],
+        impact: impl FnMut(&mut State, Impact),
+    ) -> bool {
         self.arc = [None; 3];
         let id = self.weapon as usize;
         let tier = self.tier[id];
@@ -89,9 +114,8 @@ impl State {
             self.events |= 1 << [0, 15, 16, 17, 25, 26, 27, 28][id];
         }
         let hit = match id {
-            5 => self.sweep(damage, 25., if tier == 3 { 0.41 } else { 0.27 }, true),
-            FANG => self.sweep(damage, if tier >= 2 { 4.8 } else { 3.45 }, 0.96, false),
-            _ => self.pulse(damage, tier),
+            5 | FANG => self.sweep(eye, dir, damage, tier, impact),
+            _ => self.pulse(eye, dir, damage, tier, impact),
         };
         if hit {
             self.hit_age = 0;
@@ -102,9 +126,21 @@ impl State {
 
     // A single sweep tags each bot at most once. Include the near edge of a
     // titan and keep the hit at eye level when the player is under its crown.
-    fn sweep(&mut self, damage: u32, reach: f32, width: f32, fire: bool) -> bool {
-        let eye = self.eye();
-        let dir = vector(self.direction());
+    fn sweep(
+        &mut self,
+        eye: [f32; 3],
+        dir: [f32; 3],
+        damage: u32,
+        tier: u32,
+        mut impact: impl FnMut(&mut State, Impact),
+    ) -> bool {
+        let fire = self.weapon == 5;
+        let (reach, width) = if fire {
+            (25., if tier == 3 { 0.41 } else { 0.27 })
+        } else {
+            (if tier >= 2 { 4.8 } else { 3.45 }, 0.96)
+        };
+        let dir = vector(dir);
         let mut hit = false;
         let mut marks = 0;
         for i in 0..self.horde.bots.len() {
@@ -141,16 +177,21 @@ impl State {
             }
             hit = true;
             if marks < 5 {
-                self.effect(at, 1, taken);
+                impact(self, Impact::Direct(i, at, taken));
                 marks += 1;
             }
         }
         hit
     }
 
-    fn pulse(&mut self, damage: u32, tier: u32) -> bool {
-        let eye = self.eye();
-        let dir = self.direction();
+    fn pulse(
+        &mut self,
+        eye: [f32; 3],
+        dir: [f32; 3],
+        damage: u32,
+        tier: u32,
+        mut emit: impl FnMut(&mut State, Impact),
+    ) -> bool {
         let id = self.weapon;
         let echo =
             id == 4 && (self.capacity() - self.ammo).is_multiple_of(if tier == 3 { 2 } else { 3 });
@@ -172,13 +213,13 @@ impl State {
             };
             visited |= 1 << h.slot;
             self.arc = h.arc;
-            self.effect(h.pos, 1, h.damage);
+            emit(self, Impact::Direct(h.slot as usize, h.pos, h.damage));
             impact = Some(h.pos);
         }
         if impact.is_none() {
             impact = wall(eye, dir);
             if let Some(pos) = impact {
-                self.effect(pos, 0, 0);
+                emit(self, Impact::Wall(pos));
             }
         }
         let Some(pos) = impact else { return false };
@@ -212,14 +253,14 @@ impl State {
                 }
                 hit = true;
             }
-            self.effect(pos, 5, radius);
+            emit(self, Impact::Blast(pos, radius));
         }
         hit
     }
 }
 
 // Keep the flash and the circular burst on the visible side of the surface.
-fn wall(eye: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
+pub(crate) fn wall(eye: [f32; 3], dir: [f32; 3]) -> Option<[f32; 3]> {
     let point = |d: f32| std::array::from_fn(|i| eye[i] + dir[i] * d);
     let (mut lo, mut hi) = (0., 110.);
     if world::clear(eye, point(hi)) {

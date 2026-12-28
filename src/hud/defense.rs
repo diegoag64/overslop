@@ -6,7 +6,7 @@ impl Hud<'_> {
     // Share the slant and width of the momentum meter immediately below.
     // Only show installed modules. The small rails advance from game ticks,
     // just like the cooldowns themselves.
-    pub(super) fn defense_strip(&mut self, s: &State, y: f32) {
+    pub(super) fn defense_strip(&mut self, s: &State, y: f32, center: Option<f32>) {
         let d = &s.defense;
         let shield = s.barrier > 0 || d.active().any(|id| id >= DYNAMO);
         let cells = d.count() + u32::from(shield);
@@ -18,7 +18,8 @@ impl Hud<'_> {
             2 => 254.,
             _ => 324.,
         };
-        let face = Slab::within([57.5, y, width, 30.]);
+        let x = center.map_or(57.5, |cx| cx - width * 0.5);
+        let face = Slab::within([x, y, width, 30.]);
         self.paint(face, INK, 1.);
         let span = face.w / cells as f32;
         let cell = |hud: &mut Self, i: u32, label: &str, tint: u32, fraction: f32| {

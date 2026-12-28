@@ -21,6 +21,8 @@ pub(crate) mod streets;
 pub mod studio;
 pub(crate) mod swifts;
 mod trail;
+#[cfg(feature = "vr")]
+pub mod vr;
 use roads::Strip;
 #[cfg(test)]
 mod placement;

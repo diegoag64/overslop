@@ -1,24 +1,6 @@
 // Ink, enamel, then a paper-white leading edge. The same accent follows a
 // charge from the first person coils to the impact and the field emitter.
-fn elementTint(kind:f32)->vec3f {
-    if kind==1. {return vec3f(.072,.92,1.);}
-    if kind==2. {return vec3f(1.,.302,.054);}
-    if kind==3. {return vec3f(.742,.365,1.);}
-    if kind==4. {return vec3f(1.,.13,.32);}
-    if kind==5. {return vec3f(1.,.386,.053);}
-    if kind==6. {return vec3f(.12,1.,.89);}
-    if kind==7. {return vec3f(1.,.72,.055);}
-    return vec3f(1.,.686,.095);
-}
-fn elementHot(kind:f32)->vec3f {
-    if kind==1. {return vec3f(.817,1.,1.);}
-    if kind==2. {return vec3f(1.,.897,.316);}
-    if kind==3. {return vec3f(1.,.736,1.);}
-    if kind==4. {return vec3f(1.,.86,.87);}
-    if kind==5. {return vec3f(1.,.94,.48);}
-    if kind==6. {return vec3f(.88,1.,1.);}
-    return vec3f(1.,1.,.835);
-}
+// Element colours live in particles.wgsl.
 
 // Bolts skip between insulators, flares run outwards and the prism pulls
 // charge inwards. Keep the animated pattern on the enamel, off the gloves.
@@ -174,27 +156,7 @@ fn powerPaint(o:Painted)->vec4f {
         if flare>(.084+.083*(1.-t))*(1.-d) {discard;}
         c=select(tint,vec3f(1.),flare<.039*(1.-d));
     }else if shape==40. || shape==41. {
-        // Hostile orbs stay red across every attack. Only the hot core
-        // changes from amber through peach to magenta.
-        let core=vec3f(1.,.94-.13*kind,.082+.19*kind);
-        let danger=vec3f(1.,.063,.016);
-        if shape==40. {
-            let sweep=fract(a*3.-t*1.8);
-            let rim=abs(d-.74-.13*sweep);
-            let edge=d-.12*abs(sin(a*12.566));
-            if edge>.54 && (rim>.098 || sweep>.68) {discard;}
-            c=select(ink,danger,edge<.46 || rim<.063);
-            if d<.32 {c=core;}
-            if d<.19 {c=vec3f(1.);}
-        }else{
-            let sector=a*11.+t*.32;
-            let tooth=.23+.18*hash(vec2f(floor(sector),kind));
-            let ridge=abs(d-.44-tooth*(1.-2.*abs(fract(sector)-.5)));
-            let width=.155*(1.-t);
-            if ridge>width {discard;}
-            c=select(ink,danger,ridge<width*.76);
-            if ridge<width*.38 {c=core;}
-        }
+        c=strikePaint(p,shape,kind,t);
     }else if shape==33. {
         // The three rise speeds leave cut-outs between the tips.
         // The bottom joins a common white-hot bed. Dark lines go on the

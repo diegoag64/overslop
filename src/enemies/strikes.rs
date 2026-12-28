@@ -7,12 +7,16 @@ fn stamp(plates: &mut Vec<Item>, pos: Vec3, r: f32, style: f32, element: f32, li
 }
 
 pub(crate) fn draw_strike(s: &State, b: &Bot, source: Vec3, sorted: &mut [Vec<Item>]) {
+    strike_at(s.eye(), b, source, sorted);
+}
+
+pub(crate) fn strike_at(head: [f32; 3], b: &Bot, source: Vec3, sorted: &mut [Vec<Item>]) {
     if b.hp == 0 || b.kind >= 12 || b.strike == 0 && b.charge == 0 {
         return;
     }
     let (left, right) = sorted.split_at_mut(31);
     let (plates, lines) = (&mut left[30], &mut right[0]);
-    let eye = xyz(s.eye());
+    let eye = xyz(head);
     let (sn, cs) = sin_cos(b.yaw);
     let forward = Vec3::new(sn, cs, 0.);
     let across = Vec3::new(cs, -sn, 0.);

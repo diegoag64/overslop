@@ -84,6 +84,57 @@ fn strokes(part: &Part) -> Vec<u32> {
     lines
 }
 
+/// Split the rigid glove triangles at the wrists. The desktop sleeves
+/// terminate at camera-relative shoulders that have no tracked equivalent.
+#[cfg(feature = "vr")]
+pub fn gloves() -> [crate::landscape::vr::Mesh; 2] {
+    let [_, hands] = decode(DATA);
+    [-7., -8.].map(|tag| tracked(&hands, tag))
+}
+#[cfg(feature = "vr")]
+pub fn starter() -> crate::landscape::vr::Mesh {
+    let [gun, _] = decode(DATA);
+    tracked(&gun, -2.)
+}
+#[cfg(feature = "vr")]
+fn tracked(hands: &Part, tag: f32) -> crate::landscape::vr::Mesh {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut slots = vec![u32::MAX; hands.vertices.len() / 48];
+    for (i, v) in hands.vertices.chunks_exact(48).enumerate() {
+        let f = |k| f32::from_le_bytes(v[k..k + 4].try_into().unwrap());
+        let id = f(12) as i32 - 1;
+        let keep = if tag == -2. {
+            matches!(id, 0..=2)
+        } else if tag == -7. {
+            matches!(id, 4 | 20..=34)
+        } else {
+            matches!(id, 3 | 5..=19)
+        };
+        if !keep {
+            continue;
+        }
+        slots[i] = (vertices.len() / 24) as u32;
+        let packed = |k| (f(k) * 127.).round() as i8 as u8;
+        vertices.extend_from_slice(&v[..12]);
+        vertices.extend([packed(16), packed(20), packed(24), 0]);
+        let [_, r, g, b] = (f(28) as u32).to_be_bytes();
+        vertices.extend([r, g, b, id as u8]);
+        vertices.extend([packed(32), packed(36), packed(40), 0]);
+    }
+    for face in hands.faces.as_chunks::<3>().0 {
+        let tri = face.map(|i| slots[i as usize]);
+        if !tri.contains(&u32::MAX) {
+            indices.extend(tri);
+        }
+    }
+    crate::landscape::vr::Mesh {
+        vertices,
+        indices,
+        instances: vec![[0., 0., 0., 0., 1., 1., 1., tag, 0., 0., 0.]],
+    }
+}
+
 pub(super) struct Mesh {
     geometry: GeometryId,
     paint: u32,

@@ -215,7 +215,34 @@ pub(super) fn gather_on(
         frame.palette(&mut item, &rows);
         sorted[landscape::COURIER + buddy.slot].push(item);
     }
-    if s.prefs.shadows != 0 && distance < 62. {
+    if s.prefs.shadows != 0 {
+        contacts(frame, r, &rows, surface, distance);
+    }
+}
+
+#[cfg(feature = "vr")]
+pub(super) fn stereo(
+    frame: &mut cast::Frame,
+    r: &Runner,
+    time: f32,
+    surface: Surface,
+    distance: f32,
+) -> [f32; 3] {
+    let rows = pose(r, time, surface);
+    contacts(frame, r, &rows, surface, distance);
+    frame.palette(&mut Item::place(0, [0.; 3], [1.; 3], 0., 0.), &rows);
+    world(r, rows[8].transform(bind(8)))
+}
+
+fn contacts(
+    frame: &mut cast::Frame,
+    r: &Runner,
+    rows: &[Pose; JOINTS],
+    surface: Surface,
+    distance: f32,
+) {
+    let p = r.body;
+    if distance < 62. {
         let (z, [u, v]) = surface(p.x, p.y, p.z, 1.);
         let fade = (1. - ease(p.z - z, 0., 3.)) * (1. - ease(distance, 47., 62.));
         if fade > 0. {

@@ -29,6 +29,10 @@ pub(super) fn draw(s: &State, plates: &mut Vec<Item>) {
         }
     }
 
+    rings(s, plates);
+}
+
+pub(crate) fn rings(s: &State, plates: &mut Vec<Item>) {
     // Limit the number of fronts when several frozen enemies shatter at once.
     // Each broken ring rises just above its own surface and fades by thinning.
     let mut rings = 0;

@@ -13,6 +13,8 @@ use exact_game_core::{
 use exact_game_input::{AxisConfig, Bindings, Composite, POINTER_MOTION};
 use std::f32::consts::{PI, TAU};
 
+#[cfg(feature = "vr")]
+pub(crate) mod vr;
 const NEVER: u32 = 999;
 pub(crate) const FALL_IMPACT: u32 = 52;
 pub(crate) const FALL_END: u32 = 156;
@@ -390,15 +392,6 @@ impl State {
         if self.stride < stride || stride < PI && self.stride >= PI {
             self.events |= 16384;
         }
-        if p.vz > 3. && p.vz - prev.vz > 2. {
-            self.events |= 1
-        }
-        if p.dodging() && !prev.dodging() {
-            self.events |= 2
-        }
-        if p.grounded && !prev.grounded && prev.vz < -4. {
-            self.events |= 4
-        }
         if p.wet && !prev.wet {
             self.events |= 8
         }
@@ -407,16 +400,30 @@ impl State {
             self.gloves = 0;
             self.recovery = 0;
         }
-        if p.tether.is_some() && prev.tether.is_none() {
-            self.events |= 16
-        }
-        if p.mode() == "SLIDE" && prev.mode() != "SLIDE" {
-            self.events |= 32
-        }
-        self.link_motion(prev);
+        self.motion_events(prev);
         if p.wet && self.events & (8 | 16384 | 4) != 0 {
             self.effect([p.x, p.y, world::water(p.x, p.y).unwrap_or(p.z)], 3, 0);
         }
+    }
+    // Both input paths score the movement that the physics step produced.
+    fn motion_events(&mut self, prev: Motion) {
+        let p = self.body;
+        if p.vz > 3. && p.vz - prev.vz > 2. {
+            self.events |= 1;
+        }
+        if p.dodging() && !prev.dodging() {
+            self.events |= 2;
+        }
+        if p.grounded && !prev.grounded && prev.vz < -4. {
+            self.events |= 4;
+        }
+        if p.tether.is_some() && prev.tether.is_none() {
+            self.events |= 16;
+        }
+        if p.mode() == "SLIDE" && prev.mode() != "SLIDE" {
+            self.events |= 32;
+        }
+        self.link_motion(prev);
     }
     pub(crate) fn inventory(&mut self, c: Pad) {
         if c.pressed("cycle") && self.reload == 0 {
@@ -538,9 +545,17 @@ impl State {
                 controls.pressed("reload") && self.reload == 0 && self.ammo < self.capacity();
             return false;
         }
+        self.weapon_tick(
+            !self.shop.block_fire && (controls.pressed("fire") || controls.held("fire")),
+            controls.pressed("reload"),
+            controls.pressed("gloves"),
+            controls.pressed("inspect"),
+        )
+    }
+
+    fn weapon_tick(&mut self, mut fire: bool, reload: bool, gloves: bool, inspect: bool) -> bool {
         let melee = self.weapon as usize == FANG;
-        let mut fire = !self.shop.block_fire && (controls.pressed("fire") || controls.held("fire"));
-        let mut reload = controls.pressed("reload") && self.ammo < self.capacity();
+        let mut reload = reload && self.ammo < self.capacity();
         if self.recovery == 0 && self.queued_reload {
             reload = self.ammo < self.capacity();
             self.queued_reload = false;
@@ -606,12 +621,12 @@ impl State {
             return false;
         }
         self.gloves = match self.gloves {
-            0 if self.inspect == 0 && controls.pressed("gloves") => 1,
+            0 if self.inspect == 0 && gloves => 1,
             0 | 156 => 0,
             frame => frame + 1,
         };
         self.inspect = match self.inspect {
-            0 if self.gloves == 0 && controls.pressed("inspect") => 1,
+            0 if self.gloves == 0 && inspect => 1,
             0 | 144 => 0,
             frame => frame + 1,
         };

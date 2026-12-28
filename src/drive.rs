@@ -2,9 +2,9 @@
 use crate::{motion::Motion, State};
 use exact_game_core::Data;
 
-pub(crate) const WINDOW: u8 = 120;
-pub(crate) const DURATION: u8 = 240;
-pub(crate) const PULSE: u8 = 30;
+pub const WINDOW: u8 = 120;
+pub const DURATION: u8 = 240;
+pub const PULSE: u8 = 30;
 const SLIDE: u8 = 1;
 const JUMP: u8 = 2;
 const WALL: u8 = 4;

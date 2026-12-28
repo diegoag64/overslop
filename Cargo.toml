@@ -16,6 +16,7 @@ required-features = ["desktop"]
 default = ["desktop"]
 desktop = ["dep:exact-game-native", "dep:exact-game-native-sound"]
 handheld = []
+vr = []
 
 [dependencies]
 exact-game-net = { path = "engine/game/net" }

@@ -304,6 +304,8 @@ pub(crate) fn warning(s: &State) -> Option<(&'static str, &'static str)> {
 #[path = "strikes.rs"]
 mod strikes;
 pub(crate) use strikes::draw_strike;
+#[cfg(feature = "vr")]
+pub(crate) use strikes::strike_at;
 #[path = "telegraphs.rs"]
 mod telegraphs;
 pub(crate) use telegraphs::draw_attacks;

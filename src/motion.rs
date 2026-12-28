@@ -141,6 +141,22 @@ impl Default for Motion {
     }
 }
 
+/// A sampled ray and its first contact. VR can queue it between physics ticks
+/// without changing the direction used for steering.
+#[derive(Clone, Copy)]
+pub struct Cast {
+    from: [f32; 3],
+    ray: [f32; 3],
+    hit: Option<world::Grip>,
+}
+
+#[cfg(feature = "vr")]
+impl Cast {
+    pub fn point(self) -> Option<[f32; 3]> {
+        self.hit.map(|hit| hit.point)
+    }
+}
+
 impl Motion {
     pub fn eye(&self) -> f32 {
         self.z + self.height
@@ -236,6 +252,53 @@ impl Motion {
     }
 
     pub fn step(&mut self, control: Control) {
+        self.step_with_cast(control, None);
+    }
+
+    #[cfg(feature = "vr")]
+    pub fn hand_cast(&self, from: [f32; 3], ray: [f32; 3], tick: u32) -> Cast {
+        let eye = [self.x, self.y, self.eye()];
+        // A tracked hand can cross a wall while the collision hull remains
+        // outside. Cast from the safe side in that case, never through it.
+        let from = if world::clear_at(eye, from, tick) {
+            from
+        } else {
+            eye
+        };
+        let mut hit = world::grapple_at(from, ray, tick);
+        if let Some(contact) = hit {
+            if !world::clear_at(eye, contact.point, tick) {
+                // Parallax at a ledge can put the hand's hit just over its
+                // lip. Take the first real surface on the body-to-hit ray.
+                let toward = std::array::from_fn(|i| contact.point[i] - eye[i]);
+                hit = world::grapple_at(eye, toward, tick)
+                    .filter(|g| world::clear_at(eye, g.point, tick));
+            }
+        }
+        Cast { from, ray, hit }
+    }
+
+    #[cfg(feature = "vr")]
+    pub fn cancel_cast(&mut self) {
+        self.tether = None;
+        self.riding = None;
+        self.reach = 0;
+        self.missed = false;
+        self.detached = false;
+        self.cast_at = [0.; 3];
+    }
+
+    #[cfg(feature = "vr")]
+    pub fn cable(&self) -> Option<([f32; 3], f32)> {
+        let frames = if self.tether.is_some() || self.missed {
+            6.
+        } else {
+            REACH_TICKS as f32
+        };
+        (self.reach > 0).then_some((self.cast_at, (self.reach as f32 / frames).min(1.)))
+    }
+
+    pub fn step_with_cast(&mut self, control: Control, cast: Option<Cast>) {
         let (s, c) = sin_cos(control.yaw);
         let forward = Vec2::new(s, c);
         let right = Vec2::new(c, -s);
@@ -280,7 +343,7 @@ impl Motion {
             }
             self.short_hop = false;
         }
-        self.hook(control, forward, &mut v);
+        self.hook(control, forward, &mut v, cast);
         if let Some(site) = self.updraft {
             let lift = world::spillway::lifts()[site as usize];
             if self.vz <= 0.
@@ -444,7 +507,7 @@ impl Motion {
         self.wall = Vec2::ZERO;
     }
 
-    fn hook(&mut self, control: Control, forward: Vec2, v: &mut Vec2) {
+    fn hook(&mut self, control: Control, forward: Vec2, v: &mut Vec2, cast: Option<Cast>) {
         if !control.grapple || self.detached {
             self.tether = None;
             return;
@@ -458,10 +521,18 @@ impl Motion {
             }
             return;
         }
-        let (rise, run) = sin_cos(control.pitch);
-        let ray = [forward.x * run, forward.y * run, rise];
+        let Cast { from, ray, hit } = cast.unwrap_or_else(|| {
+            let (rise, run) = sin_cos(control.pitch);
+            let ray = [forward.x * run, forward.y * run, rise];
+            let from = [self.x, self.y, self.eye()];
+            Cast {
+                from,
+                ray,
+                hit: world::grapple_at(from, ray, control.tick),
+            }
+        });
         self.missed = false;
-        if let Some(hit) = world::grapple_at([self.x, self.y, self.eye()], ray, control.tick) {
+        if let Some(hit) = hit {
             self.riding = hit.riding;
             let hook = hit.point;
             let delta = self.to_hook(hook);
@@ -475,8 +546,7 @@ impl Motion {
             // a different surface while turning, or award an OVERSLOP link.
             self.detached = true;
             self.missed = true;
-            let eye = [self.x, self.y, self.eye()];
-            self.cast_at = std::array::from_fn(|i| eye[i] + ray[i] * world::GRAPPLE_RANGE);
+            self.cast_at = std::array::from_fn(|i| from[i] + ray[i] * world::GRAPPLE_RANGE);
         }
     }
 

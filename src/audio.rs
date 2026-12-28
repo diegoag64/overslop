@@ -2,7 +2,13 @@
 
 mod arsenal;
 mod cues;
+#[cfg(feature = "vr")]
+pub use cues::RELOADS;
 mod score;
+#[cfg(feature = "vr")]
+pub fn score_gains(s: &crate::State) -> [f32; 3] {
+    score::gains(s)
+}
 
 use cues::{AMBIENT, CUES, HIT, SHOT};
 use exact_game_audio::{play, Audio, Gain, Pitch, Samples, SoundId, Source, Voice};
@@ -31,16 +37,22 @@ fn unpack_words(data: &[u8]) -> impl ExactSizeIterator<Item = i16> + '_ {
     })
 }
 
-pub fn sounds() -> Audio {
+/// Decode the same authored samples for Exact and the PCVR output callback.
+pub fn samples() -> impl Iterator<Item = (&'static str, Samples)> {
     let mut data = BANK;
-    let mut bank = Audio::new();
-    for name in cues::names() {
+    let effects = cues::names().map(move |name| {
         let (rate, samples) = unpack(&mut data);
         // Reserve 2 dB for the music when several effects land on the same beat.
         let pcm: Vec<_> = samples.map(|v| (i32::from(v) * 4 / 5) as i16).collect();
-        bank = bank.sound(name, Source::Samples(Samples::mono(rate, pcm)));
-    }
-    score::register(bank)
+        (name, Samples::mono(rate, pcm))
+    });
+    effects.chain(score::samples())
+}
+
+pub fn sounds() -> Audio {
+    samples().fold(Audio::new(), |bank, (name, pcm)| {
+        bank.sound(name, Source::Samples(pcm))
+    })
 }
 
 #[test]
