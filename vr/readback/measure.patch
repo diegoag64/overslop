@@ -1,0 +1,430 @@
+diff --git a/vr/src/basin.wgsl b/vr/src/basin.wgsl
+--- a/vr/src/basin.wgsl
++++ b/vr/src/basin.wgsl
+@@ -460,3 +460,18 @@
+     rgb=mix(rgb,vec3f(.9,.855,.84),haze);
+     return damageInk(rgb*rgb,-gaze);
+ }
++
++// Sample the resolved sRGB scene in linear light before the BGRA readback.
++@group(0) @binding(13) var preview_image: texture_2d<f32>;
++@group(0) @binding(14) var preview_sampler: sampler;
++struct PreviewVertex {
++    @builtin(position) clip: vec4f,
++    @location(0) uv: vec2f,
++}
++@vertex fn pv(@builtin(vertex_index) i: u32) -> PreviewVertex {
++    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
++    return PreviewVertex(vec4f(uv * vec2f(2., -2.) + vec2f(-1., 1.), 0., 1.), uv);
++}
++@fragment fn pf(v: PreviewVertex) -> @location(0) vec4f {
++    return textureSample(preview_image, preview_sampler, v.uv);
++}
+diff --git a/vr/bake/src/main.rs b/vr/bake/src/main.rs
+--- a/vr/bake/src/main.rs
++++ b/vr/bake/src/main.rs
+@@ -61,7 +61,7 @@
+                 .replace("game.", "view."),
+         );
+     }
+-    let shader = exact_gpu_bake::bake_vulkan(&source, &[&layout::vertices()], &validator)?;
++    let shader = exact_gpu_bake::bake_vulkan(&source, &[&layout::vertices(), &[]], &validator)?;
+     let path = std::env::args_os()
+         .nth(1)
+         .expect("fix: provide output path");
+diff --git a/vr/src/draw.rs b/vr/src/draw.rs
+--- a/vr/src/draw.rs
++++ b/vr/src/draw.rs
+@@ -712,3 +712,135 @@
+     Frame { commands, bytes }
+ }
+ const HELD: usize = 8 + 4; // arsenal, health strip, both gloves and launcher
++
++// The spectator device owns a single scene (view 0). Keep the sampler,
++// pipeline and scene binding across resizes. Retire only the output.
++pub fn preview(frame: &mut Frame, size: [u32; 2], previous: &mut Option<([u32; 2], u32)>) {
++    let commands = &mut frame.commands;
++    assert!(matches!(commands.pop(), Some(Present { .. })));
++    let format = Format::Bgra8UnormSrgb;
++    let id = match *previous {
++        None => {
++            let offset = frame.bytes.len() as u32;
++            frame.bytes.extend(b"pvpf");
++            commands.extend([
++                CreateSampler(
++                    h(1),
++                    SamplerDesc {
++                        address: AddressMode::ClampToEdge,
++                        mag: Filter::Linear,
++                        min: Filter::Linear,
++                        mipmap: Filter::Nearest,
++                        compare: None,
++                    },
++                ),
++                CreateBindGroupLayout(
++                    h(1),
++                    vec![
++                        BindingLayout {
++                            binding: 13,
++                            visibility: Stages::Fragment,
++                            kind: BindingKind::Texture,
++                        },
++                        BindingLayout {
++                            binding: 14,
++                            visibility: Stages::Fragment,
++                            kind: BindingKind::Sampler,
++                        },
++                    ],
++                ),
++                CreateBindGroup(
++                    h(1),
++                    h(1),
++                    vec![
++                        Binding {
++                            binding: 13,
++                            resource: BindingResource::Texture(h(0)),
++                        },
++                        Binding {
++                            binding: 14,
++                            resource: BindingResource::Sampler(h(1)),
++                        },
++                    ],
++                ),
++                CreatePipelineLayout(h(1), vec![h(1)]),
++                CreateRenderPipeline(
++                    h(6),
++                    PipelineDesc {
++                        layout: h(1),
++                        shader: h(0),
++                        vertex_entry: ByteRange { offset, length: 2 },
++                        fragment_entry: Some(ByteRange {
++                            offset: offset + 2,
++                            length: 2,
++                        }),
++                        vertices: vec![],
++                        targets: vec![ColorTarget {
++                            format,
++                            blend: None,
++                            write_mask: 15,
++                        }],
++                        depth: None,
++                        topology: Topology::TriangleList,
++                        strip_index: None,
++                        samples: SampleCount::One,
++                        cull: Cull::None,
++                        front: FrontFace::Ccw,
++                    },
++                ),
++            ]);
++            19
++        }
++        Some((old, id)) if old != size => {
++            commands.extend([
++                Destroy(Kind::TextureView, h(id)),
++                Destroy(Kind::Texture, h(id)),
++            ]);
++            id + 1
++        }
++        Some((_, id)) => id,
++    };
++    if *previous != Some((size, id)) {
++        let [width, height] = size;
++        commands.extend([
++            CreateTexture(
++                h(id),
++                TextureDesc {
++                    size: Size { width, height },
++                    format,
++                    usage: TextureUsage::RENDER_ATTACHMENT
++                        | TextureUsage::COPY_SRC
++                        | TextureUsage::TEXTURE_BINDING,
++                    samples: SampleCount::One,
++                    layers: 0,
++                },
++            ),
++            CreateTextureView(h(id), h(id)),
++        ]);
++        *previous = Some((size, id));
++    }
++    commands.extend([
++        BeginRenderPass(PassDesc {
++            pass: 1,
++            reads: vec![h(0)],
++            depth: None,
++            colors: vec![ColorAttachment {
++                view: h(id),
++                resolve: None,
++                store: Store::Store,
++                load: ColorLoad::Clear([Scalar::new(0.); 4]),
++            }],
++        }),
++        SetPipeline(h(6)),
++        SetBindGroup(0, h(1)),
++        Draw(Span { start: 0, end: 3 }, Span { start: 0, end: 1 }),
++        EndRenderPass,
++        ReadTexture {
++            texture: h(id),
++            into: 0,
++        },
++        Present {
++            target: PresentTarget::SharedTexture(h(id)),
++        },
++    ]);
++}
+diff --git a/vr/src/spectator.rs b/vr/src/spectator.rs
+--- a/vr/src/spectator.rs
++++ b/vr/src/spectator.rs
+@@ -76,14 +76,19 @@
+ pub(super) struct Renderer {
+     scene: draw::Scene,
+     // Drop the borrowed image before its device, including on early return.
+-    target: target::Target,
++    target: Option<target::Target>,
++    transfer: Duration,
++    preview: Option<([u32; 2], u32)>,
+     gpu: VulkanDevice,
+     id: u64,
+     camera: Stabilizer,
+ }
+ impl Renderer {
+     pub fn new(validate: bool, output: [u32; 2]) -> Result<Self> {
+-        let mut gpu = if validate {
++        let mode = std::env::var("CAPTURE").unwrap_or("A".into());
++        let mut gpu = if mode == "C" {
++            VulkanDevice::for_readback(Default::default())?
++        } else if validate {
+             VulkanDevice::with_validation(Default::default())?
+         } else {
+             VulkanDevice::new(Default::default())?
+@@ -92,19 +97,28 @@
+         Ok(Self {
+             scene: draw::Scene::new(),
+             // SAFETY: the device stays on this worker and outlives target.
+-            target: unsafe { target::Target::new(&gpu, output)? },
++            target: if mode == "A" {
++                Some(unsafe { target::Target::new(&gpu, output)? })
++            } else {
++                None
++            },
++            transfer: Duration::ZERO,
++            preview: None,
+             gpu,
+             id: 0,
+             camera: Stabilizer::default(),
+         })
+     }
+-    pub fn render(&mut self, mut shot: Snapshot, output: [u32; 2]) -> Result<&[u8]> {
+-        // Keep the scene at 1440p. Exact's linear presentation sampler fits
+-        // it to the client pixels in the existing GPU pass, before readback.
+-        if self.target.size != output {
+-            // SAFETY: the device stays on this worker and outlives every
+-            // target. Each successful render drains its borrowed image.
+-            self.target = unsafe { target::Target::new(&self.gpu, output)? };
++    pub fn render(
++        &mut self,
++        mut shot: Snapshot,
++        output: [u32; 2],
++    ) -> Result<std::borrow::Cow<'_, [u8]>> {
++        if let Some(target) = &mut self.target {
++            if target.size != output {
++                // SAFETY: the previous render drained the borrowed image.
++                *target = unsafe { target::Target::new(&self.gpu, output)? };
++            }
+         }
+         let p = shot.input.head;
+         let mut pose = self.camera.sample(
+@@ -154,7 +168,7 @@
+         // A settings edit may fall between desktop frames.
+         shot.menu.dirty = shot.menu.open;
+         let first = self.id == 0;
+-        let frame = draw::frame(
++        let mut frame = draw::frame(
+             &self.scene,
+             shot.key,
+             camera,
+@@ -170,18 +184,38 @@
+         if first {
+             self.scene.uploaded();
+         }
++        if self.target.is_none() {
++            draw::preview(&mut frame, output, &mut self.preview);
++        }
+         self.id += 1;
+-        let pixels = self
+-            .target
+-            .render(&mut self.gpu, SubmissionId(self.id), &frame)?;
++        let start = Instant::now();
++        let mut pixels = if let Some(t) = &mut self.target {
++            Some(std::borrow::Cow::Borrowed(t.render(
++                &mut self.gpu,
++                SubmissionId(self.id),
++                &frame,
++            )?))
++        } else {
++            self.gpu.submit(SubmissionId(self.id), &frame);
++            self.gpu.drain_images()?;
++            None
++        };
+         for reply in self.gpu.poll() {
+             match reply.body {
++                ReplyBody::Readback {
++                    id: 0,
++                    width,
++                    height,
++                    format: Format::Bgra8UnormSrgb,
++                    bytes,
++                } if [width, height] == output => pixels = Some(std::borrow::Cow::Owned(bytes)),
+                 ReplyBody::Refused(r) => return Err(r.reason.into()),
+                 ReplyBody::Fault { reason, .. } => return Err(reason.into()),
+                 _ => {}
+             }
+         }
+-        Ok(pixels)
++        self.transfer = start.elapsed();
++        pixels.ok_or_else(|| "missing desktop pixels; fix: read the full BGRA preview".into())
+     }
+     pub fn close(self) -> Result<()> {
+         drop(self.target);
+@@ -210,6 +244,8 @@
+         window.output_size(),
+     )?;
+     let mut next = Instant::now();
++    let origin = Instant::now();
++    let mut records = Vec::with_capacity(2048);
+     while !feed.stop.load(Ordering::Relaxed) && window.pump() {
+         let minimized = window.minimized();
+         feed.minimized.store(minimized, Ordering::Relaxed);
+@@ -231,9 +267,28 @@
+         // stall, resume with the newest frame instead of trying to catch up.
+         next = (next + PERIOD).max(now + PERIOD - Duration::from_millis(1));
+         let size = window.output_size();
+-        if window.show(renderer.render(shot, size)?, size)? {
++        let before = Instant::now();
++        let pixels = renderer.render(shot, size)?;
++        let ready = Instant::now();
++        if window.show(pixels, size)? {
++            let end = Instant::now();
++            let c = renderer.gpu.counters();
++            records.push((
++                end.duration_since(origin).as_micros(),
++                ready.duration_since(before).as_micros(),
++                renderer.transfer.as_micros(),
++                end.duration_since(ready).as_micros(),
++                c.staging_allocations,
++                c.upload_bytes,
++                cpu(),
++                size,
++            ));
++
+             feed.presented.fetch_add(1, Ordering::Relaxed);
+         }
++    }
++    for (t, r, d, w, a, u, c, [width, height]) in records {
++        println!("D {t} {r} {d} {w} {a} {u} {c} {width} {height}");
+     }
+     renderer.close()
+ }
+@@ -330,3 +385,19 @@
+         assert_eq!(f.sample(start, 200_000_000, 2, 1), start);
+     }
+ }
++
++fn cpu() -> u64 {
++    #[link(name = "kernel32")]
++    extern "system" {
++        fn GetCurrentThread() -> isize;
++        fn GetThreadTimes(h: isize, a: *mut u64, b: *mut u64, k: *mut u64, u: *mut u64) -> i32;
++    }
++    let (mut a, mut b, mut k, mut u) = (0, 0, 0, 0);
++    unsafe {
++        assert_ne!(
++            GetThreadTimes(GetCurrentThread(), &mut a, &mut b, &mut k, &mut u),
++            0
++        );
++    }
++    (k + u) / 10
++}
+diff --git a/vr/src/spectator/window.rs b/vr/src/spectator/window.rs
+--- a/vr/src/spectator/window.rs
++++ b/vr/src/spectator/window.rs
+@@ -119,13 +119,19 @@
+         let [w, h] = fit(rect);
+         [w.min(3840), h.min(2160)]
+     }
+-    pub fn show(&mut self, pixels: &[u8], size: [u32; 2]) -> Result<bool> {
++    pub fn show(&mut self, pixels: std::borrow::Cow<[u8]>, size: [u32; 2]) -> Result<bool> {
+         if pixels.len() != (size[0] * size[1] * 4) as usize {
+             return Err("wrong spectator buffer size; fix: supply a full BGRA frame".into());
+         }
+         let first = self.last.is_empty();
+-        self.last.clear();
+-        self.last.extend_from_slice(pixels);
++        match pixels {
++            std::borrow::Cow::Owned(v) => self.last = v,
++            std::borrow::Cow::Borrowed(v) => {
++                self.last.clear();
++                self.last.extend_from_slice(v);
++            }
++        }
++
+         self.last_size = size;
+         if first {
+             // SAFETY: show the owned window without taking focus from SteamVR.
+diff --git a/vr/src/inspect.rs b/vr/src/inspect.rs
+--- a/vr/src/inspect.rs
++++ b/vr/src/inspect.rs
+@@ -511,7 +511,27 @@
+             if label == "fire" {
+                 let shot = spectator::Snapshot::capture(basin, &pair);
+                 let half = spectator::SIZE.map(|n| n / 2);
+-                check_preview(&pixels, desktop.render(shot, half)?)?;
++                let preview = desktop.render(shot, half)?;
++                check_preview(&pixels, &preview)?;
++                for (name, size, mut rgba) in [
++                    ("half", half, preview.to_vec()),
++                    (
++                        "client",
++                        [2272, 1278],
++                        desktop
++                            .render(spectator::Snapshot::capture(basin, &pair), [2272, 1278])?
++                            .to_vec(),
++                    ),
++                ] {
++                    for pixel in rgba.chunks_exact_mut(4) {
++                        pixel.swap(0, 2);
++                    }
++                    let path =
++                        std::env::current_exe()?.with_file_name(format!("spectator-{name}.png"));
++                    let mut png = png::Encoder::new(std::fs::File::create(path)?, size[0], size[1]);
++                    png.set_color(png::ColorType::Rgba);
++                    png.write_header()?.write_image_data(&rgba)?;
++                }
+             }
+             // The desktop attachment is BGRA, PNG expects RGBA.
+             for pixel in pixels.chunks_exact_mut(4) {
+@@ -1271,7 +1291,16 @@
+     } else {
+         &["spawn", "pool", "combat", "swing", "horde", "build", "map"]
+     };
+-    let (warmup, count) = if compare { (120, 270) } else { (30, 120) };
++    let (warmup, count) = if compare {
++        (
++            120,
++            std::env::var("PAIRS")
++                .unwrap_or("540".into())
++                .parse::<i64>()?,
++        )
++    } else {
++        (30, 120)
++    };
+     let mut output = spectator::Output::default();
+     for (index, &label) in scenes.iter().enumerate() {
+         if compare {
+@@ -1433,6 +1462,7 @@
+         if compare {
+             let seconds = begin.elapsed().as_secs_f64();
+             let delivered = output.presented().saturating_sub(presented);
++            println!("S {label} {presented} {delivered} {seconds} {samples:?}");
+             if (label == "on") != (delivered > 0) || delivered as f64 > seconds * 60. + 2. {
+                 return Err(
+                     "unexpected desktop cadence; fix: check spectator toggle, window and frame cap"
